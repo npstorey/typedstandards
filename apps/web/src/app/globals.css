@@ -156,7 +156,7 @@ html[data-analytics-storage="kept"] .analytics-with-storage {
 
 /* The owner's B (7245138073): where the browser refuses this site's storage,
    analytics does not load, and the privacy page says so in sentences shown only
-   there; the ones that would be untrue there are hidden there. Without
+   there; the ones that would be untrue or irrelevant there are hidden there. Without
    JavaScript (no attribute) the page is as built. */
 .analytics-storage-refused {
   display: none;

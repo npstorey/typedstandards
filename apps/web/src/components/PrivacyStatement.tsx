@@ -57,14 +57,14 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
   return (
     <Section id="analytics" title="Analytics">
       {/* The owner's B (7245138073): where this browser refuses the site's storage,
-          analytics does not load. These two show only there; what would be untrue
-          there (what is sent, how it is shortened, what Plausible receives) does
-          not. Drafted, for the words check. */}
+          analytics does not load. These two show only there, in the words check's
+          rewrites; what would be untrue or irrelevant there (what is sent, how it
+          is shortened, what Plausible receives) does not. */}
       <p data-statement="analytics-refused" className="analytics-storage-refused">
         This site counts visits with Plausible Analytics only where your browser
-        can keep a choice to turn analytics off. This browser keeps nothing for
-        this site, so analytics does not load here, and nothing is sent to
-        Plausible.
+        can keep a choice to turn analytics off. This browser does not keep this
+        site&apos;s storage, so analytics does not load here, and nothing is sent
+        to Plausible.
       </p>
       <p data-statement="analytics-what" className="analytics-unless-refused">
         This site counts visits with Plausible Analytics. Your browser loads
@@ -119,9 +119,10 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         to <code className="font-mono">plausible.io</code>.
       </p>
       <p data-statement="analytics-objection-refused" className="analytics-storage-refused">
-        In a browser that keeps this site&apos;s storage, you can turn analytics
-        off on this page, or block <code className="font-mono">plausible.io</code>{" "}
-        with a content blocker.
+        In a browser that keeps this site&apos;s storage, this page shows a button
+        that turns analytics off in that browser. You can also block{" "}
+        <code className="font-mono">plausible.io</code> with an ad blocker or other
+        content blocker.
       </p>
       <p data-statement="analytics-objection-no-storage" className="analytics-without-script">
         To object, use an ad blocker or other content blocker that blocks{" "}

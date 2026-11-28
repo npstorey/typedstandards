@@ -508,16 +508,16 @@ test('/privacy in a browser that refuses storage: analytics does not load here, 
     paragraph('analytics-refused'),
     'data-statement="analytics-refused" class="analytics-storage-refused">' +
       'This site counts visits with Plausible Analytics only where your browser can keep a choice to turn analytics off. ' +
-      'This browser keeps nothing for this site, so analytics does not load here, and nothing is sent to Plausible.',
+      "This browser does not keep this site&#x27;s storage, so analytics does not load here, and nothing is sent to Plausible.",
   );
   assert.equal(
     paragraph('analytics-objection-refused'),
     'data-statement="analytics-objection-refused" class="analytics-storage-refused">' +
-      'In a browser that keeps this site&#x27;s storage, you can turn analytics off on this page, or block ' +
-      '<code class="font-mono">plausible.io</code> with a content blocker.',
+      'In a browser that keeps this site&#x27;s storage, this page shows a button that turns analytics off in that browser. ' +
+      'You can also block <code class="font-mono">plausible.io</code> with an ad blocker or other content blocker.',
   );
   assert.doesNotMatch(paragraph('analytics-objection-refused'), /excluding-localstorage/, 'finding 2: no flag kept in the refused storage');
-  // What would be untrue in that browser is not shown there; the dashboard line is true anywhere.
+  // What would be untrue or irrelevant in that browser is not shown there; the dashboard line is true anywhere.
   for (const id of ['analytics-what', 'analytics-redaction', 'analytics-vendor']) {
     assert.match(paragraph(id), new RegExp(`^data-statement="${id}" class="analytics-unless-refused">`), id);
   }
