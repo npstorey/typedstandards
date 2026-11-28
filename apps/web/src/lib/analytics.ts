@@ -167,15 +167,17 @@ export const PLAUSIBLE_REDACT =
 /**
  * THE SEND GATE (IMPL TS-143). The `transformRequest` the initializer passes:
  * it asks the page's analytics script (`ANALYTICS_CHOICE_SCRIPT`,
- * `analytics-notice.ts`) whether the reader turned analytics off in this
- * browser, at each event, and drops the event if so; otherwise it hands the
+ * `analytics-notice.ts`) at each event whether the reader turned analytics off
+ * in this browser, or whether this browser refuses the site's storage (the
+ * owner's B, 7245138073), and drops the event if so; otherwise it hands the
  * payload to `PLAUSIBLE_REDACT`, whose bytes are unchanged. So an off stops
  * every send at once: on the page in view, and on a page opened without a
  * reload, where the vendor's script is already loaded. Without the page's
  * script (a build with no notice) every event goes to the redaction, as built.
  */
 export const PLAUSIBLE_GATE =
-  'function(payload){var a=window.__typedstandardsAnalytics;if(a&&a.read().off)return null;' +
+  'function(payload){var a=window.__typedstandardsAnalytics;' +
+  'if(a){var m=a.read();if(m.off||!m.usable)return null}' +
   `return(${PLAUSIBLE_REDACT})(payload)}`;
 
 /** The inline initializer: the vendor's first line, then `plausible.init` with the gate. */
@@ -185,8 +187,10 @@ export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequ
  * THE LOADER (IMPL TS-143). The vendor's script, inserted by an inline script
  * in place of a static `<script async src>`, so that a reader who turned
  * analytics off is not sent to plausible.io from the next page they open
- * (S60[1]). It asks the page's analytics script whether the off is kept, and
- * inserts the vendor's script, `async`, once, unless it is. It leaves itself at
+ * (S60[1]). It asks the page's analytics script whether the off is kept, or
+ * whether this browser refuses the site's storage (B), and inserts the vendor's
+ * script, `async`, once, unless either holds; it asks each time it is called,
+ * so no caller can load the script while either holds. It leaves itself at
  * `window.__typedstandardsAnalyticsLoad`, which the privacy page's "Turn
  * analytics on" calls. The address is written as a JSON string with `<`
  * escaped, so no script key can close the element.
@@ -194,10 +198,10 @@ export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequ
 export function plausibleLoader(id: string): string {
   return (
     `(function(){var src=${JSON.stringify(plausibleScriptSrc(id)).replace(/</g, '\\u003c')};` +
-    'function load(){if(document.getElementById("plausible-script"))return;' +
+    'function load(){var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}' +
+    'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
-    'window.__typedstandardsAnalyticsLoad=load;' +
-    'var a=window.__typedstandardsAnalytics;if(a&&a.read().off)return;load()})()'
+    'window.__typedstandardsAnalyticsLoad=load;load()})()'
   );
 }

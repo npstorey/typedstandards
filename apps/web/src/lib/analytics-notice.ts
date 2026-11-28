@@ -98,9 +98,11 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  * `hidden` and `off`, each the time the reader acted, as an ISO string; each
  * is read as kept for six calendar months from then, and an expired one is
  * removed when next read. Nothing else is kept, and no cookie is read or set.
- * Storage the browser refuses (a probe write throws) is read as nothing kept:
- * the off is then not offered (`data-analytics-storage="none"`), since it
- * could not be kept, and the hide hides the page in view only.
+ * Storage the browser refuses (a probe write throws) is read as nothing kept,
+ * `usable: false` (`data-analytics-storage="none"`). Under the owner's B (the
+ * seat's ruling 7245138073), analytics then does not load and nothing is sent
+ * (the loader and the send gate read `usable`), so the notice, whose first
+ * sentence would be false there, is not shown, and the privacy page says why.
  *
  * The attributes it sets on `<html>`:
  *   data-analytics-state    "on" | "off"
@@ -136,7 +138,7 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'function notice(){return document.getElementById("analytics-notice")}' +
   'function size(n){var b=n.getBoundingClientRect();root.style.setProperty("--analytics-notice-h",b.height+"px");return b}' +
   'function place(){var m=state(),n=notice();if(!n)return;' +
-  'if(m.hidden||m.off){root.setAttribute("data-analytics-notice","none");return}' +
+  'if(!m.usable||m.hidden||m.off){root.setAttribute("data-analytics-notice","none");return}' +
   'root.setAttribute("data-analytics-notice","measure");var b=size(n),y=window.scrollY||0,controls=[],all=document.querySelectorAll(FOCUSABLE);' +
   'for(var i=0;i!==all.length;i++){var el=all[i];if(n.contains(el))continue;var r=el.getBoundingClientRect();' +
   'if(!r.width&&!r.height)continue;controls.push({left:r.left,right:r.right,top:r.top+y,bottom:r.bottom+y})}' +

@@ -56,7 +56,17 @@ function External({ href, children }: { href: string; children: ReactNode }) {
 function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | undefined; holder: string }) {
   return (
     <Section id="analytics" title="Analytics">
-      <p data-statement="analytics-what">
+      {/* The owner's B (7245138073): where this browser refuses the site's storage,
+          analytics does not load. These two show only there; what would be untrue
+          there (what is sent, how it is shortened, what Plausible receives) does
+          not. Drafted, for the words check. */}
+      <p data-statement="analytics-refused" className="analytics-storage-refused">
+        This site counts visits with Plausible Analytics only where your browser
+        can keep a choice to turn analytics off. This browser keeps nothing for
+        this site, so analytics does not load here, and nothing is sent to
+        Plausible.
+      </p>
+      <p data-statement="analytics-what" className="analytics-unless-refused">
         This site counts visits with Plausible Analytics. Your browser loads
         Plausible&apos;s script from <code className="font-mono">plausible.io</code>.
         For each page you view, the script sends Plausible the page&apos;s address,
@@ -65,7 +75,7 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         with Plausible, a click on a link to another site, or on a file download,
         also sends that link&apos;s address.
       </p>
-      <p data-statement="analytics-redaction">
+      <p data-statement="analytics-redaction" className="analytics-unless-refused">
         Before anything is sent, the script removes what you verify. The address
         of a verify page is sent as <code className="font-mono">/verify</code>, or
         as <code className="font-mono">/verify/[record]</code> for a record&apos;s
@@ -79,7 +89,7 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
           <External href={dashboardUrl}>{dashboardLabel(dashboardUrl)}</External>.
         </p>
       )}
-      <p data-statement="analytics-vendor">
+      <p data-statement="analytics-vendor" className="analytics-unless-refused">
         Plausible says it sets no cookies and stores nothing in your browser. Each
         request carries your network address and your browser&apos;s user agent, as
         any request does; Plausible says it uses them to count a day&apos;s unique
@@ -91,10 +101,12 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         <External href="https://plausible.io/data-policy">data policy</External>,
         read {PLAUSIBLE_READ_DATE}).
       </p>
-      {/* Two whole forms (the words check, string 5): where this browser can keep
-          the off, the control below is the first way to object; where it cannot,
-          and without JavaScript, the control is not shown and the sentence is the
-          one that is true in every browser. globals.css shows one. */}
+      {/* Three whole forms, one per state, which globals.css picks: where this
+          browser keeps the off, the control below is the first way to object (the
+          words check, string 5); where it refuses storage, nothing is sent here and
+          the way to object is for another browser, naming no flag kept in this
+          storage (B; the seat's read 7228204844, finding 2); without JavaScript,
+          today's sentence. */}
       <p data-statement="analytics-objection" className="analytics-with-storage">
         To object, turn analytics off below. You can also use an ad blocker or
         other content blocker that blocks{" "}
@@ -106,7 +118,12 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         . If your browser does not load Plausible&apos;s script, nothing is sent
         to <code className="font-mono">plausible.io</code>.
       </p>
-      <p data-statement="analytics-objection-no-storage" className="analytics-without-storage">
+      <p data-statement="analytics-objection-refused" className="analytics-storage-refused">
+        In a browser that keeps this site&apos;s storage, you can turn analytics
+        off on this page, or block <code className="font-mono">plausible.io</code>{" "}
+        with a content blocker.
+      </p>
+      <p data-statement="analytics-objection-no-storage" className="analytics-without-script">
         To object, use an ad blocker or other content blocker that blocks{" "}
         <code className="font-mono">plausible.io</code>, or set the browser flag
         Plausible describes at{" "}

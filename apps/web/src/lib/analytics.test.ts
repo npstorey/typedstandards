@@ -308,11 +308,11 @@ test('set: the vendor script and the initializer carrying transformRequest', () 
 function loaderFor(src: string): string {
   return (
     `(function(){var src=${JSON.stringify(src).replace(/</g, '\\u003c')};` +
-    'function load(){if(document.getElementById("plausible-script"))return;' +
+    'function load(){var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}' +
+    'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
-    'window.__typedstandardsAnalyticsLoad=load;' +
-    'var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}load()})()'
+    'window.__typedstandardsAnalyticsLoad=load;load()})()'
   );
 }
 
