@@ -332,15 +332,20 @@ test('the off can be undone, and turning it on loads the tag at once', async () 
   assert.equal(storage.data.has('typedstandards-analytics'), false, 'nothing left to keep');
 });
 
-test('a browser that keeps nothing: nothing is claimed, and the off is not offered', async () => {
+// The owner's B (the seat's ruling 7245138073): where the browser refuses this site's
+// storage, analytics does not load and nothing is sent, so the notice, whose first
+// sentence would then be false, is not shown.
+test('a browser that keeps nothing: the notice is not shown, nothing is claimed, and no off is kept', async () => {
   for (const storage of [new BlockedStorage(), undefined]) {
-    const p = await page({ storage });
+    const p = await page({ storage, notice: rect(24, 560, 360, 216) });
     assert.deepEqual(p.api().read(), { usable: false, hidden: false, off: false });
     assert.equal(p.attrs.get('data-analytics-storage'), 'none');
+    assert.equal(p.attrs.get('data-analytics-notice'), 'none', 'not shown');
+    assert.equal(p.attrs.get('data-analytics-place'), undefined, 'and never placed');
     assert.equal(p.api().off(), false, 'the off cannot be kept, so it does not happen');
     assert.equal(p.attrs.get('data-analytics-state'), 'on');
     assert.equal(p.api().hide(), false);
-    assert.equal(p.attrs.get('data-analytics-notice'), 'none', 'the hide still hides this page');
+    assert.equal(p.attrs.get('data-analytics-notice'), 'none');
   }
 });
 
@@ -462,10 +467,12 @@ test('/privacy with the tag: the way back, after the way to object (W2, W3, W5)'
     objection,
     /^data-statement="analytics-objection" class="analytics-with-storage">To object, turn analytics off below\. You can also use an ad blocker or\s+other content blocker that blocks/,
   );
+  // Under B (7245138073) today's sentence shows only without JavaScript; a browser that
+  // refuses storage has a form of its own (below).
   const plain = html.slice(html.indexOf('data-statement="analytics-objection-no-storage"'));
   assert.match(
     plain,
-    /^data-statement="analytics-objection-no-storage" class="analytics-without-storage">To object, use an ad blocker or other content blocker that blocks/,
+    /^data-statement="analytics-objection-no-storage" class="analytics-without-script">To object, use an ad blocker or other content blocker that blocks/,
   );
   const css = source('app/globals.css');
   assert.match(css, /\.analytics-with-storage,\s*html\[data-analytics-storage="kept"\] \.analytics-without-storage \{\s*display: none;/);
@@ -482,4 +489,45 @@ test('/privacy with the tag: the way back, after the way to object (W2, W3, W5)'
 
   const AnalyticsChoice = await component(CHOICE_COMPONENT, 'AnalyticsChoice');
   assert.ok(markup(createElement(AnalyticsChoice, { holder: 'Plausible' })).includes('Turn analytics on'));
+});
+
+// The owner's B (the seat's ruling 7245138073, after the seat's read 7228204844). Three
+// states, each with sentences true in it:
+//   - storage kept (the script set data-analytics-storage="kept"): as built;
+//   - storage refused ("none"): analytics does not load and nothing is sent, and the page
+//     says so; the way to object names no flag kept in that same storage (finding 2);
+//   - no JavaScript (no attribute): nothing loads, and the page is as built.
+test('/privacy in a browser that refuses storage: analytics does not load here, and the page says why (B)', () => {
+  const html = markup(createElement(PrivacyStatement, { analytics: PLAUSIBLE }));
+  const paragraph = (id: string) => {
+    const at = html.indexOf(`data-statement="${id}"`);
+    assert.ok(at !== -1, id);
+    return html.slice(at, html.indexOf('</p>', at));
+  };
+  assert.equal(
+    paragraph('analytics-refused'),
+    'data-statement="analytics-refused" class="analytics-storage-refused">' +
+      'This site counts visits with Plausible Analytics only where your browser can keep a choice to turn analytics off. ' +
+      'This browser keeps nothing for this site, so analytics does not load here, and nothing is sent to Plausible.',
+  );
+  assert.equal(
+    paragraph('analytics-objection-refused'),
+    'data-statement="analytics-objection-refused" class="analytics-storage-refused">' +
+      'In a browser that keeps this site&#x27;s storage, you can turn analytics off on this page, or block ' +
+      '<code class="font-mono">plausible.io</code> with a content blocker.',
+  );
+  assert.doesNotMatch(paragraph('analytics-objection-refused'), /excluding-localstorage/, 'finding 2: no flag kept in the refused storage');
+  // What would be untrue in that browser is not shown there; the dashboard line is true anywhere.
+  for (const id of ['analytics-what', 'analytics-redaction', 'analytics-vendor']) {
+    assert.match(paragraph(id), new RegExp(`^data-statement="${id}" class="analytics-unless-refused">`), id);
+  }
+  assert.ok(html.indexOf('data-statement="analytics-refused"') < html.indexOf('data-statement="analytics-what"'), 'first in the section');
+  assert.ok(html.indexOf('data-statement="analytics-objection-refused"') < html.indexOf('data-statement="analytics-choice"'));
+  // The storage statement there is today's, which is true where nothing is kept.
+  assert.match(paragraph('storage-no-storage'), /class="analytics-without-storage">This site sets no cookies, and its code stores nothing in your browser\.$/);
+
+  const css = source('app/globals.css');
+  assert.match(css, /\.analytics-storage-refused \{\s*display: none;/);
+  assert.match(css, /html\[data-analytics-storage="none"\] \.analytics-storage-refused \{\s*display: block;/);
+  assert.match(css, /html\[data-analytics-storage="none"\] \.analytics-unless-refused,\s*html\[data-analytics-storage\] \.analytics-without-script \{\s*display: none;/);
 });

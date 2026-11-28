@@ -140,10 +140,12 @@ function shippedTransform(): Transform {
 // The send gate (IMPL TS-143; the seat's ruling 7227111427, "the off stops the loader
 // and every send, ahead of the redaction"): transformRequest asks the page's analytics
 // script (`ANALYTICS_CHOICE_SCRIPT`, analytics-notice.ts) whether the reader turned
-// analytics off, and drops the event if so; otherwise it hands the payload to the
+// analytics off, or whether this browser refuses the site's storage (the owner's B,
+// 7245138073), and drops the event if so; otherwise it hands the payload to the
 // redaction, whose bytes are unchanged.
 const SEND_GATE =
-  'function(payload){var a=window.__typedstandardsAnalytics;if(a&&a.read().off)return null;' +
+  'function(payload){var a=window.__typedstandardsAnalytics;' +
+  'if(a){var m=a.read();if(m.off||!m.usable)return null}' +
   `return(${PLAUSIBLE_REDACT})(payload)}`;
 
 test("the initializer is the vendor's first line, then init with transformRequest", () => {
@@ -310,7 +312,7 @@ function loaderFor(src: string): string {
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
     'window.__typedstandardsAnalyticsLoad=load;' +
-    'var a=window.__typedstandardsAnalytics;if(a&&a.read().off)return;load()})()'
+    'var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}load()})()'
   );
 }
 
@@ -336,6 +338,8 @@ function runLoader(config: AnalyticsConfig, api: unknown, times = 1): { id: stri
 
 const offApi = { read: () => ({ usable: true, hidden: false, off: true }) };
 const onApi = { read: () => ({ usable: true, hidden: false, off: false }) };
+// A browser that refuses this site's storage (the owner's B, 7245138073).
+const refusedApi = { read: () => ({ usable: false, hidden: false, off: false }) };
 
 test('the loader inserts the vendor script, async, once, unless the reader turned analytics off', () => {
   const script = { id: 'plausible-script', async: true, src: `https://plausible.io/js/${TEST_ID}.js` };
@@ -363,6 +367,15 @@ function gatedTransform(api: unknown): Transform {
   for (const script of [PLAUSIBLE_INIT, VENDOR_STARTUP]) vm.runInContext(script, context);
   return (received[0] as { transformRequest: Transform }).transformRequest;
 }
+
+test('B: where the browser refuses storage, the loader inserts nothing and the gate drops every event', () => {
+  assert.deepEqual(runLoader(TEST_CONFIG, refusedApi), [], 'no request to plausible.io');
+  assert.deepEqual(runLoader(TEST_CONFIG, refusedApi, 3), [], 'not even when asked to load again');
+  const transform = gatedTransform(refusedApi);
+  for (const event of [pageview(`${SITE}/`), pageview(`${SITE}/verify/${HASH}`)]) {
+    assert.equal(transform(structuredClone(event)), null, JSON.stringify(event));
+  }
+});
 
 test('the gate: off, every event is dropped, from any page', () => {
   const transform = gatedTransform(offApi);
