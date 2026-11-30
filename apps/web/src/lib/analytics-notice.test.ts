@@ -188,6 +188,8 @@ interface Page {
     place(): void;
   };
   loads: number;
+  /** Each time the script asked the tag to stop the page in view: whether the off was kept by then. */
+  stops: boolean[];
 }
 
 /** A page: a document of plain objects, a storage, a clock; the script run in it. */
@@ -197,12 +199,14 @@ async function page(opts: {
   notice?: Rect;
   controls?: Rect[];
   scrollY?: number;
+  /** The tag's stop (IMPL TS-143b): recorded (the default), failing, or not on the page. */
+  stop?: 'records' | 'throws' | 'absent';
 }): Promise<Page> {
   const { ANALYTICS_CHOICE_SCRIPT, ANALYTICS_API } = await notice();
   const clock = { now: opts.now ?? T0 };
   const attrs = new Map<string, string>();
   const styles = new Map<string, string>();
-  const state = { cookieTouched: false, loads: 0 };
+  const state = { cookieTouched: false, loads: 0, stops: [] as boolean[] };
   class ClockDate extends Date {
     constructor(...args: unknown[]) {
       if (args.length === 0) super(clock.now);
@@ -246,6 +250,12 @@ async function page(opts: {
       state.loads++;
     },
   };
+  if ((opts.stop ?? 'records') !== 'absent') {
+    sandbox.__typedstandardsAnalyticsStop = () => {
+      state.stops.push((sandbox[ANALYTICS_API] as { read(): { off: boolean } }).read().off);
+      if (opts.stop === 'throws') throw new Error('vendor failure');
+    };
+  }
   sandbox.window = sandbox;
   if (opts.storage) sandbox.localStorage = opts.storage;
   vm.runInContext(ANALYTICS_CHOICE_SCRIPT, vm.createContext(sandbox));
@@ -259,6 +269,9 @@ async function page(opts: {
     },
     get loads() {
       return state.loads;
+    },
+    get stops() {
+      return [...state.stops];
     },
     // `read()` returns an object of the script's realm; it is copied into this one so
     // that `deepEqual`, which compares prototypes, reads only its values.
@@ -346,6 +359,37 @@ test('a browser that keeps nothing: the notice is not shown, nothing is claimed,
     assert.equal(p.attrs.get('data-analytics-state'), 'on');
     assert.equal(p.api().hide(), false);
     assert.equal(p.attrs.get('data-analytics-notice'), 'none');
+  }
+});
+
+// IMPL TS-143b, finding 2 (the seat's ruling 7258719073, "the off should stop the page in
+// view as well"; premises 7264185848, read 7264226452): the vendor's script keeps sending
+// the page's engagement after the off, past the gate. So the off, once kept, asks the
+// tag's loader to stop the page in view (`analytics.test.ts` drives that stop). It asks
+// after the off is kept, so the one pageview the stop asks the vendor for is dropped by
+// the gate.
+test('the off stops the page in view: once the off is kept, it asks the tag to stop, once', async () => {
+  const p = await page({ storage: new MemoryStorage() });
+  assert.equal(p.api().hide(), true);
+  assert.deepEqual(p.stops, [], 'the hide does not stop analytics');
+  assert.equal(p.api().off(), true);
+  assert.deepEqual(p.stops, [true], 'asked once, with the off already kept');
+  assert.equal(p.api().on(), true);
+  assert.deepEqual(p.stops, [true], 'the on does not ask');
+});
+
+test('where storage is refused the off is not kept, so the tag is not asked to stop', async () => {
+  const p = await page({ storage: new BlockedStorage() });
+  assert.equal(p.api().off(), false);
+  assert.deepEqual(p.stops, []);
+});
+
+test("the off is kept and reported whether the tag's stop fails or is not on the page", async () => {
+  for (const stop of ['throws', 'absent'] as const) {
+    const p = await page({ storage: new MemoryStorage(), stop });
+    assert.equal(p.api().off(), true, stop);
+    assert.equal(p.api().read().off, true, stop);
+    assert.equal(p.attrs.get('data-analytics-state'), 'off', stop);
   }
 });
 

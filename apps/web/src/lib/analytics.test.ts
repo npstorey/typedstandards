@@ -312,7 +312,12 @@ function loaderFor(src: string): string {
     'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
-    'window.__typedstandardsAnalyticsLoad=load;load()})()'
+    'var end="https://plausible.io/api/event";' +
+    'function stop(){var p=window.plausible,f=window.fetch;if(typeof p!=="function"||typeof f!=="function")return;' +
+    'window.fetch=function(u,o){if(u===end&&o&&o.method==="POST")return Promise.resolve(new Response(null,{status:202}));' +
+    'return f.apply(this,arguments)};' +
+    'try{p("pageview")}finally{window.fetch=f}}' +
+    'window.__typedstandardsAnalyticsLoad=load;window.__typedstandardsAnalyticsStop=stop;load()})()'
   );
 }
 
@@ -406,6 +411,117 @@ test('the gate reads the off at each event: turned off on the page in view, the 
   assert.equal(transform(pageview(`${SITE}/roadmap`)), null);
 });
 
+// --- The off stops the page in view (IMPL TS-143b) ------------------------------
+//
+// The seat's ruling 7258719073 ("the off should stop the page in view as well"), on the
+// premises 7264185848, read 7264226452. The vendor's script (v37, as typedstandards.org
+// serves it, planning `temp/ts143/evidence/prod/plausible-pa-v37.js` c00b8ee9…) sends
+// its `engagement` events without `transformRequest`, so the gate cannot drop them; it
+// stops sending them on a page whose pageview the gate dropped. Asking it for that
+// pageview first flushes the page's engagement, which it posts through the global
+// `fetch` within the same call. So the loader leaves a stop: it asks the vendor for one
+// pageview, and while that one call runs, `fetch` answers POSTs to the vendor's event
+// endpoint here, without sending them. Every other request goes to the page's own
+// `fetch`, which is put back when the call returns or throws.
+
+const EVENT_ENDPOINT = 'https://plausible.io/api/event';
+
+interface StopPage {
+  sandbox: Record<string, unknown>;
+  ownFetch: (...args: unknown[]) => unknown;
+  /** What the vendor was asked for. */
+  asked: unknown[][];
+  /** What reached the page's own fetch. */
+  sent: unknown[][];
+  /** What the vendor's own sends returned, inside its call. */
+  answers: unknown[];
+  stop(): unknown;
+}
+
+/**
+ * The tag's loader, run in a page with a vendor function (or none). The vendor stand-in
+ * sends, through the global `fetch` at call time, what the real one sends when asked for
+ * a pageview on a page it is counting: the page's engagement, by POST to its endpoint;
+ * and two decoys, a GET to that address and a request elsewhere.
+ */
+function stopPage(vendor: 'sends' | 'throws' | 'none'): StopPage {
+  const html = markup(createElement(AnalyticsTags, { config: TEST_CONFIG }));
+  const match = /<script id="plausible-load">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(match, 'the tag renders the loader');
+  const asked: unknown[][] = [];
+  const sent: unknown[][] = [];
+  const answers: unknown[] = [];
+  const ownFetch = (...args: unknown[]) => {
+    sent.push(args);
+    return Promise.resolve({ status: 200 });
+  };
+  const document = {
+    getElementById: () => null,
+    createElement: () => ({ id: '', async: false, src: '' }),
+    head: { appendChild: () => undefined },
+  };
+  const sandbox: Record<string, unknown> = { document, fetch: ownFetch, Response, __typedstandardsAnalytics: onApi };
+  sandbox.window = sandbox;
+  const call = (...args: unknown[]) => (sandbox.fetch as (...a: unknown[]) => unknown)(...args);
+  if (vendor !== 'none') {
+    sandbox.plausible = (...args: unknown[]) => {
+      asked.push(args);
+      answers.push(call(EVENT_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, keepalive: true, body: '{"n":"engagement"}' }));
+      call(EVENT_ENDPOINT, { method: 'GET' });
+      call('https://example.org/api/records/a3f1c0de/commitment');
+      if (vendor === 'throws') throw new Error('vendor failure');
+    };
+  }
+  const context = vm.createContext(sandbox);
+  vm.runInContext(match[1], context);
+  return {
+    sandbox,
+    ownFetch,
+    asked,
+    sent,
+    answers,
+    stop: () => vm.runInContext('window.__typedstandardsAnalyticsStop()', context),
+  };
+}
+
+test('the stop asks the vendor for one pageview, and answers its event post here, sending nothing', async () => {
+  const p = stopPage('sends');
+  p.stop();
+  assert.deepEqual(p.asked, [['pageview']]);
+  assert.equal(p.answers.length, 1);
+  assert.equal(((await p.answers[0]) as { status: number }).status, 202, 'the vendor reads its post as received');
+  assert.deepEqual(
+    p.sent.map((args) => [args[0], (args[1] as { method?: string } | undefined)?.method ?? 'GET']),
+    [
+      [EVENT_ENDPOINT, 'GET'],
+      ['https://example.org/api/records/a3f1c0de/commitment', 'GET'],
+    ],
+    'only the POST to the event endpoint is answered here; every other request is sent',
+  );
+  assert.equal(p.sandbox.fetch, p.ownFetch, "the page's own fetch is back");
+});
+
+test("the stop leaves no wrapper: after it, the page's fetch is its own, for every request", () => {
+  const p = stopPage('sends');
+  p.stop();
+  p.sent.length = 0;
+  (p.sandbox.fetch as (...a: unknown[]) => unknown)(EVENT_ENDPOINT, { method: 'POST', body: '{}' });
+  assert.deepEqual(p.sent.map((args) => args[0]), [EVENT_ENDPOINT], 'outside the call, nothing is answered here');
+});
+
+test("the stop puts the page's fetch back even when the vendor throws", () => {
+  const p = stopPage('throws');
+  assert.throws(() => p.stop(), /vendor failure/);
+  assert.equal(p.sandbox.fetch, p.ownFetch);
+});
+
+test('without the vendor function the stop does nothing', () => {
+  const p = stopPage('none');
+  p.stop();
+  assert.deepEqual(p.sent, []);
+  assert.equal(p.sandbox.fetch, p.ownFetch);
+});
+
 // --- Wiring: one constant, read by the layout and by /privacy ---------------
 
 function parse(relative: string): ts.SourceFile {
@@ -472,6 +588,55 @@ test('the root layout, the only layout, renders the tag from SITE_ANALYTICS insi
   assert.equal(tags.length, 1);
   assert.equal(tags[0].value, 'SITE_ANALYTICS');
   assert.deepEqual(tags[0].ancestors.slice(0, 2), ['html', 'body']);
+});
+
+// IMPL TS-143b, finding 1 (premises 7264185848, read 7264226452): where a page reaches the
+// browser in pieces, the browser could paint it before the notice's script, at the end of
+// the page, had placed the notice, and the in-flow notice then moved the page. A
+// render-blocking hint holds the first render until the parser has passed the element it
+// names. Chromium (124 on) and Safari (18.2 on) release the render once that element
+// exists, before its end tag (measured), so the hint names the element after the
+// notice's script: the tag's initializer, `#plausible-init`. By then the script has run.
+
+/** Each `<link>` in the file: its string attributes, and the left side of the `&&` it renders under. */
+function links(source: ts.SourceFile): { attributes: Record<string, string>; under: string | null }[] {
+  const found: { attributes: Record<string, string>; under: string | null }[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'link') {
+      const attributes: Record<string, string> = {};
+      for (const property of node.attributes.properties) {
+        if (ts.isJsxAttribute(property) && property.initializer && ts.isStringLiteral(property.initializer)) {
+          attributes[property.name.getText(source)] = property.initializer.text;
+        }
+      }
+      let under: string | null = null;
+      for (let up: ts.Node | undefined = node.parent; up; up = up.parent) {
+        if (ts.isBinaryExpression(up) && up.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+          under = up.left.getText(source);
+          break;
+        }
+      }
+      found.push({ attributes, under });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+test("the first render waits for the notice's place: a render-blocking hint names the element after its script", () => {
+  assert.deepEqual(links(parse('app/layout.tsx')), [
+    { attributes: { rel: 'expect', href: '#plausible-init', blocking: 'render' }, under: 'SITE_ANALYTICS' },
+  ]);
+  // The element it names is the tag's first, and nothing renders between the notice's
+  // script and the tag.
+  assert.ok(markup(createElement(AnalyticsTags, { config: TEST_CONFIG })).startsWith('<script id="plausible-init">'));
+  const layout = fs.readFileSync(path.join(SRC, 'app', 'layout.tsx'), 'utf8');
+  const choice = layout.indexOf('<script id="analytics-choice"');
+  const tags = layout.indexOf('<AnalyticsTags');
+  assert.ok(choice > 0 && tags > choice);
+  const between = layout.slice(layout.indexOf('/>', choice) + 2, tags);
+  assert.doesNotMatch(between, /<[A-Za-z]/, 'no element between them');
 });
 
 test('/privacy renders its statement from the same SITE_ANALYTICS, and the footer links to it', () => {
