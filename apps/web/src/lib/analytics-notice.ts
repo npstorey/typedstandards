@@ -112,8 +112,10 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  *   --analytics-notice-h    the notice's height, for the foot margin
  *
  * The functions it leaves: `read()`, `place()` (run once here, and by the
- * notice on a navigation that opens a new page), `hide()`, `off()` and `on()`
- * (which loads the tag at once, through the loader `AnalyticsTags` renders).
+ * notice on a navigation that opens a new page), `hide()`, `off()` (which,
+ * once the off is kept, stops the page in view through the loader's stop,
+ * IMPL TS-143b; the off stays kept if that stop fails) and `on()` (which loads
+ * the tag at once, through the loader `AnalyticsTags` renders).
  */
 export const ANALYTICS_CHOICE_SCRIPT =
   '(function(){' +
@@ -147,7 +149,9 @@ export const ANALYTICS_CHOICE_SCRIPT =
   `window[${JSON.stringify(ANALYTICS_API)}]={read:read,place:place,` +
   'hide:function(){var ok=remember("hidden",stamp());root.setAttribute("data-analytics-notice","none");return ok},' +
   'off:function(){if(!remember("off",stamp()))return false;state();var n=notice();' +
-  'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);return true},' +
+  'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
+  'try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(e){}' +
+  'return true},' +
   'on:function(){if(!remember("off",null))return false;state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
   'if(typeof window.__typedstandardsAnalyticsLoad==="function")window.__typedstandardsAnalyticsLoad();return true}};' +

@@ -312,7 +312,12 @@ function loaderFor(src: string): string {
     'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
-    'window.__typedstandardsAnalyticsLoad=load;load()})()'
+    'var end="https://plausible.io/api/event";' +
+    'function stop(){var p=window.plausible,f=window.fetch;if(typeof p!=="function"||typeof f!=="function")return;' +
+    'window.fetch=function(u,o){if(u===end&&o&&o.method==="POST")return Promise.resolve(new Response(null,{status:202}));' +
+    'return f.apply(this,arguments)};' +
+    'try{p("pageview")}finally{window.fetch=f}}' +
+    'window.__typedstandardsAnalyticsLoad=load;window.__typedstandardsAnalyticsStop=stop;load()})()'
   );
 }
 

@@ -152,9 +152,17 @@ export default function RootLayout({
           </footer>
         </div>
         {/* The analytics notice's memory and place, after the page so it sees every
-            control, before the tag whose loader and send gate call it (IMPL TS-143). */}
+            control, before the tag whose loader and send gate call it (IMPL TS-143).
+            The hint, which React places in <head>, holds the first render until the
+            parser has passed the element it names, so a page that arrives in pieces is
+            never painted before the notice is placed (IMPL TS-143b, typedstandards#85
+            7264226452). Browsers release it once that element exists, before its end
+            tag, so it names the element after this script: the tag's initializer. */}
         {SITE_ANALYTICS && (
-          <script id="analytics-choice" dangerouslySetInnerHTML={{ __html: ANALYTICS_CHOICE_SCRIPT }} />
+          <>
+            <link rel="expect" href="#plausible-init" blocking="render" />
+            <script id="analytics-choice" dangerouslySetInnerHTML={{ __html: ANALYTICS_CHOICE_SCRIPT }} />
+          </>
         )}
         {/* Nothing unless both analytics variables are set (typedstandards#85). */}
         <AnalyticsTags config={SITE_ANALYTICS} />

@@ -171,9 +171,11 @@ export const PLAUSIBLE_REDACT =
  * in this browser, or whether this browser refuses the site's storage (the
  * owner's B, 7245138073), and drops the event if so; otherwise it hands the
  * payload to `PLAUSIBLE_REDACT`, whose bytes are unchanged. So an off stops
- * every send at once: on the page in view, and on a page opened without a
- * reload, where the vendor's script is already loaded. Without the page's
- * script (a build with no notice) every event goes to the redaction, as built.
+ * every pageview and named event at once: on the page in view, and on a page
+ * opened without a reload, where the vendor's script is already loaded. The
+ * vendor's `engagement` events do not pass through it; the loader's stop, below,
+ * ends them (IMPL TS-143b). Without the page's script (a build with no notice)
+ * every event goes to the redaction, as built.
  */
 export const PLAUSIBLE_GATE =
   'function(payload){var a=window.__typedstandardsAnalytics;' +
@@ -182,6 +184,13 @@ export const PLAUSIBLE_GATE =
 
 /** The inline initializer: the vendor's first line, then `plausible.init` with the gate. */
 export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE}})`;
+
+/**
+ * The vendor's event endpoint: its script POSTs every event here, through the
+ * global `fetch` (`o.endpoint` in the script typedstandards.org serves, v37;
+ * planning `temp/ts143/evidence/prod/plausible-pa-v37.js` c00b8ee9…).
+ */
+export const PLAUSIBLE_ENDPOINT = 'https://plausible.io/api/event';
 
 /**
  * THE LOADER (IMPL TS-143). The vendor's script, inserted by an inline script
@@ -194,6 +203,25 @@ export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequ
  * `window.__typedstandardsAnalyticsLoad`, which the privacy page's "Turn
  * analytics on" calls. The address is written as a JSON string with `<`
  * escaped, so no script key can close the element.
+ *
+ * THE STOP (IMPL TS-143b; the seat's ruling 7258719073, "the off should stop
+ * the page in view as well"; premises 7264185848, read 7264226452). The
+ * vendor's script sends its `engagement` events (time on the page, scroll
+ * depth) without `transformRequest`, so the gate cannot drop them, and it
+ * stops sending them on a page whose pageview the gate dropped. Measured on
+ * v37, as typedstandards.org serves it: after the off, the page in view sent
+ * one at each hide of the tab, and one as the next page opened without a
+ * reload. So the off, once kept, calls this stop (at
+ * `window.__typedstandardsAnalyticsStop`): it asks the vendor for one
+ * pageview, which the gate drops. Asking first makes the vendor send the
+ * page's engagement so far, through the global `fetch`, within the same call;
+ * while that one call runs, `fetch` answers POSTs to `PLAUSIBLE_ENDPOINT` with
+ * a 202 here, without sending them, and passes every other request to the
+ * page's own `fetch`, which is put back when the call returns or throws. No
+ * other script runs during the call, so no other request is ever answered
+ * here, and no wrapper is left on the `fetch` the verifier uses. Before the
+ * vendor's script has loaded, `plausible` is the vendor's queue: the pageview
+ * waits there and is dropped by the gate when the script loads.
  */
 export function plausibleLoader(id: string): string {
   return (
@@ -202,6 +230,11 @@ export function plausibleLoader(id: string): string {
     'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
-    'window.__typedstandardsAnalyticsLoad=load;load()})()'
+    `var end=${JSON.stringify(PLAUSIBLE_ENDPOINT)};` +
+    'function stop(){var p=window.plausible,f=window.fetch;if(typeof p!=="function"||typeof f!=="function")return;' +
+    'window.fetch=function(u,o){if(u===end&&o&&o.method==="POST")return Promise.resolve(new Response(null,{status:202}));' +
+    'return f.apply(this,arguments)};' +
+    'try{p("pageview")}finally{window.fetch=f}}' +
+    'window.__typedstandardsAnalyticsLoad=load;window.__typedstandardsAnalyticsStop=stop;load()})()'
   );
 }
