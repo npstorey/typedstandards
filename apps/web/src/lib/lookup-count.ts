@@ -51,9 +51,21 @@ export interface LookupTotals {
   lookups: number;
 }
 
+/**
+ * One UTC month's lookups across all hosts, its first counted day, and how many
+ * websites were looked up in it: a count, never a name.
+ */
+export interface LookupMonth {
+  month: string;
+  firstDay: string;
+  lookups: number;
+  websites: number;
+}
+
 export interface LookupStore {
   increment(day: string, host: string): Promise<void>;
   totals(): Promise<LookupTotals | null>;
+  months(): Promise<LookupMonth[]>;
 }
 
 const SPECIAL_USE = ['.local', '.localhost', '.internal', '.home.arpa', '.test', '.invalid', '.example'];
@@ -156,6 +168,15 @@ export const TOTALS_SQL =
   "SELECT to_char(min(day), 'YYYY-MM-DD') AS first_day, to_char(max(day), 'YYYY-MM-DD') AS last_day, " +
   'coalesce(sum(lookups), 0)::text AS lookups FROM lookup_counts';
 
+/**
+ * The totals by UTC month across all hosts, for `/usage`: each month's first
+ * counted day, its lookups, and how many websites were looked up in it. The host
+ * appears only inside `count(DISTINCT host)`; no row carries a name.
+ */
+export const MONTHS_SQL =
+  "SELECT to_char(day, 'YYYY-MM') AS month, to_char(min(day), 'YYYY-MM-DD') AS first_day, " +
+  'sum(lookups)::text AS lookups, count(DISTINCT host)::text AS websites FROM lookup_counts GROUP BY 1 ORDER BY 1';
+
 /** A store over a parameterized query function (the Neon driver's `sql.query`). */
 export function sqlLookupStore(query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>): LookupStore {
   return {
@@ -168,5 +189,82 @@ export function sqlLookupStore(query: (text: string, params: unknown[]) => Promi
       if (!row || !lookups || typeof row.first_day !== 'string' || typeof row.last_day !== 'string') return null;
       return { firstDay: row.first_day, lastDay: row.last_day, lookups };
     },
+    async months() {
+      const months: LookupMonth[] = [];
+      for (const row of await query(MONTHS_SQL, [])) {
+        const lookups = Number(row.lookups);
+        const websites = Number(row.websites);
+        if (typeof row.month !== 'string' || !/^\d{4}-\d{2}$/.test(row.month)) continue;
+        if (typeof row.first_day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.first_day)) continue;
+        if (!Number.isSafeInteger(lookups) || lookups <= 0 || !Number.isSafeInteger(websites) || websites <= 0) continue;
+        months.push({ month: row.month, firstDay: row.first_day, lookups, websites });
+      }
+      return months;
+    },
   };
+}
+
+// --- /usage: lookups by finished month ---------------------------------------------------
+
+/**
+ * The rule of three (G0-14 = B): a finished month's total is printed only when
+ * at least this many websites were looked up in it. Until any host is listed,
+ * every website counts toward it, the anchor host among them.
+ */
+export const USAGE_MIN_WEBSITES = 3;
+
+/** One row of the table: a finished month, and its total, or `null` where it is not shown. */
+export interface UsageRow {
+  month: string;
+  lookups: number | null;
+}
+
+/**
+ * What `/usage` shows with the count on. `months`: the table, newest first, and
+ * the first counted day when it is not the first of its month. `none-yet`: no
+ * finished month has a counted lookup. `unavailable`: the read failed.
+ */
+export type Usage =
+  | { state: 'months'; rows: UsageRow[]; firstDay: string | null }
+  | { state: 'none-yet' }
+  | { state: 'unavailable' };
+
+function nextMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/**
+ * The page's rows from the store's months at a time `now`. Only finished UTC
+ * months are read: the month in progress changes nothing. Every month from the
+ * first counted one to the last finished one gets a row; a month under the rule
+ * of three, or with no rows at all, carries no total. A withheld month's total
+ * never leaves this function.
+ */
+export function usageByMonth(months: LookupMonth[] | null, now: number): Usage {
+  if (months === null) return { state: 'unavailable' };
+  const current = utcDay(now).slice(0, 7);
+  const finished = months.filter((m) => m.month < current).sort((a, b) => (a.month < b.month ? -1 : 1));
+  if (finished.length === 0) return { state: 'none-yet' };
+  const byMonth = new Map(finished.map((m) => [m.month, m]));
+  const rows: UsageRow[] = [];
+  for (let month = finished[0].month; month < current; month = nextMonth(month)) {
+    const m = byMonth.get(month);
+    rows.push({ month, lookups: m && m.websites >= USAGE_MIN_WEBSITES ? m.lookups : null });
+  }
+  rows.reverse();
+  const firstDay = finished[0].firstDay;
+  return { state: 'months', rows, firstDay: firstDay.endsWith('-01') ? null : firstDay };
+}
+
+/**
+ * `/usage`'s rows when the page renders. A failed read (`months` is `null`)
+ * renders `unavailable` at build, which has no earlier copy of the page; at a
+ * regeneration it throws, so the framework keeps serving the last good copy
+ * (Next's incremental static regeneration: an error thrown while revalidating
+ * leaves the last successfully generated page served).
+ */
+export function usageForPage(months: LookupMonth[] | null, now: number, building: boolean): Usage {
+  if (months === null && !building) throw new Error('lookup count: months read failed');
+  return usageByMonth(months, now);
 }

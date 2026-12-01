@@ -362,30 +362,29 @@ test('/privacy with the count: S160[1], S163[1] totals-only (W7) under W9, and t
   assert.ok(html.indexOf('data-statement="verify-count"') > html.indexOf('data-statement="verify-links"'), 'after verify-links');
   assert.match(html, /<section id="lookups" class="mt-10"><h2[^>]*>What this site&#x27;s own code counts<\/h2>/);
   assert.equal(
-    statement('lookups'),
+    statement('lookups-monthly'),
     'This site counts the website of each record you verify from a link you open, and the day. ' +
       'The count keeps no network address, no cookie, no identifier, and never the record. ' +
-      'This site publishes only the total across all websites. ' +
+      'This site publishes only totals across all websites, for finished months, on the Usage page. ' +
       'To verify without being counted, drop in a saved bundle, or verify offline with the command-line tool. ' +
       "When any verifier fetches a record, that record's own server sees the fetch. " +
       'Only verifying a saved bundle offline avoids that.',
   );
   assert.equal(
-    statement('lookup-totals'),
-    'Lookups counted across all websites from November 27, 2026, to December 2, 2026: 1,234. ' +
-      'A lookup is one opening of a link to a record, whether or not it verifies.',
+    statement('lookup-defined'),
+    'A lookup is one opening of a link to a record, whether or not it verifies.',
   );
   assert.doesNotMatch(html, /publisher index/, 'the index does not exist yet (#142)');
 });
 
-test('/privacy with the count: one day counted reads "on" that day', () => {
+test('/privacy with the count: one day counted prints no day, only the definition of a lookup', () => {
   const html = markup(
     createElement(PrivacyStatement, { analytics: null, lookupCount: { totals: { firstDay: '2026-11-27', lastDay: '2026-11-27', lookups: 3 } } }),
   );
-  const at = html.indexOf('data-statement="lookup-totals"');
+  const at = html.indexOf('data-statement="lookup-defined"');
   assert.equal(
     text(html.slice(html.indexOf('>', at) + 1, html.indexOf('</p>', at))),
-    'Lookups counted across all websites on November 27, 2026: 3. A lookup is one opening of a link to a record, whether or not it verifies.',
+    'A lookup is one opening of a link to a record, whether or not it verifies.',
   );
 });
 
