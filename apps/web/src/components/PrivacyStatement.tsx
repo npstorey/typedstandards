@@ -173,35 +173,38 @@ function longDay(day: string): string {
 }
 
 /**
- * S163[1] in its totals-only form (W7), under W9, with the total (W8):
- * typedstandards#143's note on the lookup count, which the footer and the
- * verify pages link (`#lookups`). Its third sentence is W7: this site's
- * publisher index (#142) does not exist yet, so only the total is published.
- * W7, W8 and W9 are in the words check's rewrites; W8's last sentence is its
- * definition of a lookup, and a single counted day reads "on" that day.
+ * The day this page last changed, `YYYY-MM-DD` (UTC), printed under the intro
+ * where this build counts (`privacy-last-changed`, W0-23 = B): the UTC day the
+ * pull request that last changed `/privacy` merges.
  */
-function LookupsSection({ totals }: { totals: LookupTotals | null }) {
+export const PRIVACY_LAST_CHANGED = "2026-12-01";
+
+/**
+ * typedstandards#143's note on the lookup count, which the footer and the verify
+ * pages link (`#lookups`), as TS-INDEX's W0-06 = A rules it (typedstandards#188):
+ * `lookups-monthly`, whose third sentence links the Usage page, where the totals
+ * by finished month are published; and `lookup-defined`, the definition of a
+ * lookup. No total and no counted day is printed here.
+ */
+function LookupsSection() {
   return (
     <Section id="lookups" title="What this site's own code counts">
-      <p data-statement="lookups">
+      <p data-statement="lookups-monthly">
         This site counts the website of each record you verify from a link you
         open, and the day. The count keeps no network address, no cookie, no
-        identifier, and never the record. This site publishes only the total
-        across all websites. To verify without being counted, drop in a saved
-        bundle, or verify offline with the{" "}
-        <External href={CLI_URL}>command-line tool</External>. When any verifier
-        fetches a record, that record&apos;s own server sees the fetch. Only
-        verifying a saved bundle offline avoids that.
+        identifier, and never the record. This site publishes only totals across
+        all websites, for finished months, on{" "}
+        <a href="/usage" className={LINK}>
+          the Usage page
+        </a>
+        . To verify without being counted, drop in a saved bundle, or verify
+        offline with the <External href={CLI_URL}>command-line tool</External>.
+        When any verifier fetches a record, that record&apos;s own server sees the
+        fetch. Only verifying a saved bundle offline avoids that.
       </p>
-      {totals && (
-        <p data-statement="lookup-totals">
-          {totals.firstDay === totals.lastDay
-            ? `Lookups counted across all websites on ${longDay(totals.firstDay)}: `
-            : `Lookups counted across all websites from ${longDay(totals.firstDay)}, to ${longDay(totals.lastDay)}: `}
-          {totals.lookups.toLocaleString("en-US")}. A lookup is one opening of a
-          link to a record, whether or not it verifies.
-        </p>
-      )}
+      <p data-statement="lookup-defined">
+        A lookup is one opening of a link to a record, whether or not it verifies.
+      </p>
     </Section>
   );
 }
@@ -211,7 +214,8 @@ export function PrivacyStatement({
   lookupCount = null,
 }: {
   analytics: AnalyticsConfig | null;
-  /** The lookup count (typedstandards#143), when this build counts; its totals when any are counted. */
+  /** The lookup count (typedstandards#143), when this build counts. Its totals are
+   *  not printed: the totals by finished month are on `/usage` (typedstandards#188). */
   lookupCount?: { totals: LookupTotals | null } | null;
 }) {
   const plausible = analytics?.service === "plausible";
@@ -223,10 +227,23 @@ export function PrivacyStatement({
       <h1 className="mt-4 font-display text-3xl font-semibold tracking-tight">
         What this site does with your visit
       </h1>
-      <p className="mt-4 max-w-2xl leading-relaxed text-muted">
-        What typedstandards.org does when you read it, and when you verify a
-        record with it.
-      </p>
+      {/* Two whole forms, so the page without the count is served as it was. */}
+      {lookupCount ? (
+        <>
+          <p className="mt-4 max-w-2xl leading-relaxed text-muted">
+            What typedstandards.org does when you read it, and when you verify a
+            record with it.
+          </p>
+          <p data-statement="privacy-last-changed" className="mt-3 text-sm text-muted">
+            {`This page last changed on ${longDay(PRIVACY_LAST_CHANGED)}.`}
+          </p>
+        </>
+      ) : (
+        <p className="mt-4 max-w-2xl leading-relaxed text-muted">
+          What typedstandards.org does when you read it, and when you verify a
+          record with it.
+        </p>
+      )}
 
       <Section id="serves" title="What this site serves">
         <p data-statement="serves">
@@ -313,7 +330,7 @@ export function PrivacyStatement({
         </p>
       </Section>
 
-      {lookupCount && <LookupsSection totals={lookupCount.totals} />}
+      {lookupCount && <LookupsSection />}
 
       {plausible && <PlausibleSection dashboardUrl={analytics.dashboardUrl} holder={holderOf(analytics)} />}
     </div>

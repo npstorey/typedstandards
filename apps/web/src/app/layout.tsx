@@ -135,7 +135,19 @@ export default function RootLayout({
                 <Link href="/privacy" className="hover:text-accent">
                   Privacy
                 </Link>
-                {" · "}
+                {/* "Usage" only where this site counts (typedstandards#188, W0-07);
+                    without the count, the line as it was. */}
+                {SITE_LOOKUP_COUNT ? (
+                  <>
+                    {" · "}
+                    <Link href="/usage" className="hover:text-accent">
+                      Usage
+                    </Link>
+                    {" · "}
+                  </>
+                ) : (
+                  " · "
+                )}
                 {/* Entry point reads from EXPRESS_INTEREST_URL — swap the
                     constant in src/lib/site-config.ts to re-route every
                     contact link. */}

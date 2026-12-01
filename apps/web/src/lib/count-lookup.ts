@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { headers } from "next/headers";
-import { LOOKUP_WRITE_TIMEOUT_MS, recordLookup, type LookupTotals } from "./lookup-count.ts";
+import { LOOKUP_WRITE_TIMEOUT_MS, recordLookup, type LookupMonth, type LookupTotals } from "./lookup-count.ts";
 import { SITE_LOOKUP_COUNT, siteLookupStore } from "./site-lookup-count.ts";
 
 /**
@@ -35,6 +35,30 @@ export async function lookupTotals(): Promise<LookupTotals | null> {
     }
   } catch (err) {
     console.error(`lookup count: totals read failed (${err instanceof Error ? err.name : typeof err})`);
+    return null;
+  }
+}
+
+/**
+ * The totals by month for `/usage`, or `null` when the read fails or takes longer
+ * than `LOOKUP_WRITE_TIMEOUT_MS`. A failure is logged as a class only.
+ */
+export async function lookupMonths(): Promise<LookupMonth[] | null> {
+  if (!SITE_LOOKUP_COUNT) return null;
+  try {
+    const store = await siteLookupStore();
+    if (!store) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), LOOKUP_WRITE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([store.months(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.error(`lookup count: months read failed (${err instanceof Error ? err.name : typeof err})`);
     return null;
   }
 }

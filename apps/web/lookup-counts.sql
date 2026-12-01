@@ -1,8 +1,10 @@
 -- The verifier's lookup count (typedstandards#143; IMPL TS-143): one row per UTC
 -- day and host, with the number of link lookups of a record on that host. Nothing
 -- else is kept: no network address, no cookie, no identifier, no path, never the
--- record. src/lib/lookup-count.ts is the one writer (INCREMENT_SQL) and the one
--- reader (TOTALS_SQL, totals across all hosts only).
+-- record. src/lib/lookup-count.ts is the one writer (INCREMENT_SQL) and holds the
+-- two readers, both across all hosts: TOTALS_SQL, the totals, and MONTHS_SQL
+-- (typedstandards#188), the totals by UTC month with a count of websites, for
+-- /usage. Neither returns a host.
 --
 -- Run once, in the Neon project's SQL Editor, before LOOKUP_COUNT_DATABASE_URL is
 -- set on the deployment.
