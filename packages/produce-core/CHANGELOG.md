@@ -3,7 +3,7 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.10.0 — 2026-12-01
 
 **A minor bump**: new exports. It is to depend on the `@typedstandards/verify-core` release that
 exports `CONTENT_HOST`.
