@@ -9,9 +9,14 @@
 // `supersedes`, `revises`) into `lifecycleAttestations`; `--withdrawal` is its
 // alias (typedstandards#113 G0 D10). This version carries no claim-to-claim node in
 // a view (G0 D6), so `corroborates`, `contradicts` and `endorses` are refused.
+//
+// A host declaration's view is the file the host serves at
+// `/.well-known/typed-host.json`, and it names the host's trust registry (hub
+// ADR-0040 §C; spec §8.15.3), so `--trust-registry-url` is required for one, a
+// self-certifying signer's included.
 
 import { buildCommitmentView, type CommitmentLifecycle, type SignerIdentity } from '@typedstandards/produce-core';
-import { ATTESTATION_CONTRADICTS, ATTESTATION_CORROBORATES, verifyLifecycleChain } from '@typedstandards/verify-core';
+import { ATTESTATION_CONTRADICTS, ATTESTATION_CORROBORATES, CONTENT_HOST, verifyLifecycleChain } from '@typedstandards/verify-core';
 import { CliError, EXIT, usageError } from './errors.ts';
 import { isObject, readJson, type JsonObject } from './input.ts';
 import type { Io } from './io.ts';
@@ -48,6 +53,11 @@ export async function viewCommand(values: ViewValues, io: Io): Promise<JsonObjec
     throw usageError('--visibility is required (for example public or sealed); a view states its disclosure state and it is never defaulted');
   }
   const signed = checkSignedDocument(readJson(io, values.signed, '--signed'), '--signed');
+  if (signed.package['type'] === CONTENT_HOST && values['trust-registry-url'] === undefined) {
+    throw usageError(
+      `--trust-registry-url is required for a ${CONTENT_HOST} declaration: the file a host serves at /.well-known/typed-host.json names its trust registry (hub ADR-0040 §C)`,
+    );
+  }
   const given = [
     ...(values.withdrawal ?? []).map((path) => ({ flag: '--withdrawal', path })),
     ...(values.attestation ?? []).map((path) => ({ flag: '--attestation', path })),

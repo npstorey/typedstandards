@@ -1,0 +1,31 @@
+{
+  "metadata": {
+    "schemaVersion": "0.1.0",
+    "packageId": "cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa",
+    "createdAt": "2026-12-01T00:00:00.000Z",
+    "signingKeyId": "adopter:test-key-1"
+  },
+  "type": "content/host/v1",
+  "signer": {
+    "bindingTier": "organization",
+    "identifier": "adopter:example-host",
+    "displayName": "Example Host"
+  },
+  "contentCanonicalization": "https://typedstandards.org/canonicalization/legacy-json/v1",
+  "hostIdentifier": "https://records.example.org",
+  "claimTypesServed": [
+    "content/analysis/v1"
+  ],
+  "filterPolicy": "https://records.example.org/policy/filter",
+  "governance": "https://records.example.org/policy/governance",
+  "retention": "indefinite",
+  "requiresAdversarialEvalOnPublication": false,
+  "listIn": [
+    "https://typedstandards.org"
+  ],
+  "displayName": "Example Records",
+  "recordsList": "https://records.example.org/records.json",
+  "contentHash": {
+    "sha256": "99aaac35aa963f9e176e58cf2b3d67d0a2d872abddc152b462b1a0019b309209"
+  }
+}

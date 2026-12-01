@@ -1,0 +1,30 @@
+{
+  "metadata": {
+    "schemaVersion": "0.1.0",
+    "packageId": "dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb",
+    "createdAt": "2026-12-01T00:00:01.000Z",
+    "signingKeyId": "adopter:test-key-1"
+  },
+  "type": "content/host/v1",
+  "signer": {
+    "bindingTier": "organization",
+    "identifier": "adopter:example-host",
+    "displayName": "Example Host"
+  },
+  "contentCanonicalization": "https://typedstandards.org/canonicalization/legacy-json/v1",
+  "hostIdentifier": "https://civicaitools.org",
+  "claimTypesServed": [
+    "content/analysis/v1"
+  ],
+  "filterPolicy": "<URL>",
+  "governance": "<URL>",
+  "retention": "indefinite",
+  "requiresAdversarialEvalOnPublication": {
+    "required": true,
+    "minOverallScore": null,
+    "minEvaluatorBindingTier": "oauth"
+  },
+  "contentHash": {
+    "sha256": "0c92d74670ee0c36ae54aca609d40059b8386cc2b47a7bebf22d28781be1de56"
+  }
+}

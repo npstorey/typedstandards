@@ -12,11 +12,13 @@ import {
   ATTESTATION_REVISES,
   ATTESTATION_SUPERSEDES,
   ATTESTATION_WITHDRAWS,
+  CONTENT_HOST,
   isBlobRef,
   type AttestationInput,
   type EnvelopeCost,
   type EnvelopeInput,
   type EnvelopeQuery,
+  type HostInput,
   type SkillMetadata,
   type VcsRef,
 } from '@typedstandards/produce-core';
@@ -230,6 +232,54 @@ function checkVcsRef(value: JsonObject): void {
   for (const key of ['repoUrl', 'commitSha']) {
     if ((vcsRef[key] as string).trim() === '') throw usageError(`vcsRef.${key} must not be empty`);
   }
+}
+
+// `declare` (hub ADR-0040): the members a content/host/v1 input may carry, checked
+// against produce-core's HostInput at compile time in both directions, plus `type`.
+// The payload's own rules (spec §8.15.1) are produce-core's `buildHostNode`'s, which
+// refuses by a HostNodeError; the CLI checks the members around them.
+const DECLARE_MEMBERS = {
+  packageId: true,
+  createdAt: true,
+  signingKeyId: true,
+  signer: true,
+  type: true,
+  hostIdentifier: true,
+  claimTypesServed: true,
+  filterPolicy: true,
+  governance: true,
+  retention: true,
+  requiresAdversarialEvalOnPublication: true,
+  listIn: true,
+  displayName: true,
+  recordsList: true,
+} as const satisfies Record<keyof HostInput | 'type', true>;
+
+/**
+ * Check a `declare` input: a member outside the declaration's is refused by name,
+ * `signer` is required and checked as for `withdraw`, `type` when present is
+ * content/host/v1, and `packageId`, `createdAt` and `signingKeyId` are strings when
+ * present. The payload fields go to produce-core as given.
+ */
+export function checkDeclareInput(value: unknown): JsonObject {
+  if (!isObject(value)) {
+    throw usageError('the input must be a JSON object naming hostIdentifier, signer and the optional fields of a content/host/v1 declaration');
+  }
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(DECLARE_MEMBERS, key)) {
+      throw usageError(`${key} is not a field of a content/host/v1 declaration (spec §8.15.1), so it would not be signed; remove it`);
+    }
+  }
+  if ('type' in value && value['type'] !== CONTENT_HOST) {
+    throw usageError(`type must be ${CONTENT_HOST} when present; declare signs nothing else`);
+  }
+  for (const key of ['packageId', 'createdAt', 'signingKeyId']) {
+    if (key in value && typeof value[key] !== 'string') throw usageError(`${key} must be a string`);
+  }
+  if (!('signer' in value)) throw usageError('signer is required');
+  if (!isObject(value['signer'])) throw usageError('signer must be an object');
+  checkSigner(value['signer'], '');
+  return value;
 }
 
 /** Check a withdrawal input: the fields of an attestation/withdraws/v1 produce-core takes. */

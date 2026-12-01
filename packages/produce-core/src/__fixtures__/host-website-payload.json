@@ -1,0 +1,13 @@
+{
+  "type": "content/host/v1",
+  "hostIdentifier": "https://civicaitools.org",
+  "claimTypesServed": ["content/analysis/v1"],
+  "filterPolicy": "<URL>",
+  "governance": "<URL>",
+  "retention": "indefinite",
+  "requiresAdversarialEvalOnPublication": {
+    "required": true,
+    "minOverallScore": null,
+    "minEvaluatorBindingTier": "oauth"
+  }
+}

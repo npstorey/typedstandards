@@ -383,18 +383,26 @@ export function checkSystemPrompt(pkg: Record<string, unknown>): SystemPromptChe
 // #12; verify-core runs no payload check on it (§8.14.5).
 export const CONTENT_LAYOUT = 'content/layout/v1';
 
+// The `content/host/v1` sub-type (spec §8.15, hub ADR-0040): a host's signed
+// declaration of its own identity. Registered for check #12; verify-core runs
+// no payload check on it (§8.15.6, ADR-0040 §G), and the listing rules of
+// §8.15.4 are an index's, not a verifier's.
+export const CONTENT_HOST = 'content/host/v1';
+
 // v0.1 ratified node type URIs. Recognized so check #12 resolves them; only
 // `content/analysis/v1` (+ the lifecycle sub-types) are operationalized today,
 // but the full ratified set is registered so conformant packages don't render
-// as `unknown_type`. The two `content/*` sub-types come first:
-// `content/analysis/v1`, then `content/layout/v1` (§8.14). The sixteen
-// attestation sub-types follow in the order of the §8.12.1 table;
+// as `unknown_type`. The three `content/*` sub-types come first:
+// `content/analysis/v1`, then `content/layout/v1` (§8.14), then
+// `content/host/v1` (§8.15). The sixteen attestation sub-types follow in the
+// order of the §8.12.1 table;
 // `type-resolution.test.ts` holds that table's copy. Exported and frozen so a
 // check outside this package can compare the registered set with the
 // specification's list without being able to change it.
 export const KNOWN_TYPE_URIS: readonly string[] = Object.freeze([
   'content/analysis/v1',
   CONTENT_LAYOUT,
+  CONTENT_HOST,
   'attestation/withdraws/v1',
   'attestation/reinstates/v1',
   'attestation/supersedes/v1',

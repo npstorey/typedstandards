@@ -3,6 +3,24 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+**A minor bump**: a new command. It is to depend on the `@typedstandards/produce-core` release that
+exports `buildHostNode` and the `@typedstandards/verify-core` release that exports `CONTENT_HOST`.
+
+- **`declare` signs a host's declaration (hub ADR-0040; spec §8.15).** It takes `hostIdentifier`,
+  `signer` and the declaration's optional fields as JSON, builds the `content/host/v1` node with
+  produce-core's `buildHostNode`, fills `packageId`, `createdAt`, `signingKeyId` and
+  `signer.identifier` as `sign` does, verifies the result offline, and prints
+  `{package, envelopeHash, signature}`. An unknown key exits 2 and names it; a field produce-core
+  refuses exits 2 with its message. `declare` reads the signing seed, as `sign`, `withdraw` and
+  `attest` do, and the missing-seed message names it.
+- **`view` of a host declaration requires `--trust-registry-url`**, whatever the signer: the file a
+  host serves at `/.well-known/typed-host.json` names its trust registry (ADR-0040 §C). A missing flag
+  exits 2. Views of other records are unchanged.
+- **The README documents the commands a host runs**: declare, view, verify, and a withdrawal under the
+  declaration's own key, carried in `lifecycleAttestations`.
+
 ## 0.3.1 — 2026-11-02
 
 The R11 fix round (npstorey/civic-ai-tools#294, its cold read's finding F1). **A patch**: one stderr line

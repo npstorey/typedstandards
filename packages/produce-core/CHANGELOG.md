@@ -3,6 +3,24 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+**A minor bump**: new exports. It is to depend on the `@typedstandards/verify-core` release that
+exports `CONTENT_HOST`.
+
+- **`buildHostNode` builds a `content/host/v1` node (hub ADR-0040; spec §8.15).** New exports
+  `buildHostNode`, `HostNodeError`, `CONTENT_HOST` (re-exported from verify-core) and the types
+  `HostInput`, `HostNode`, `HostPayload` and `HostEvalRequirement`. The node is the structural primitive
+  (`metadata`, `type`, `signer`, `contentCanonicalization`), then the §8.15.1 payload fields present, in
+  table order, then `contentHash` under legacy-json/v1; its nodeId is the JCS envelope hash. No
+  `targetNodeId`, no `output`. Only `hostIdentifier` is required, an `https` origin in the §8.15.1 form.
+  The builder refuses, with a `HostNodeError` whose message starts `buildHostNode:` and whose `field`
+  names the member, a payload that does not meet the §8.15.1 table: `hostIdentifier` missing or not in
+  that form, an optional field of the wrong type, an empty `listIn` or an entry of it not in that form,
+  an empty `displayName`, a `requiresAdversarialEvalOnPublication` object without each of its three
+  members or with another, or a member outside the table. The values are emitted as supplied, copied.
+  The reference application's documented example payload builds as written (a golden pins it).
+
 ## 0.9.1 — 2026-10-30
 
 The R10 release (civic-ai-tools#289). **A patch**: no new export and no change to what it emits.
