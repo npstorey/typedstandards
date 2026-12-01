@@ -1,7 +1,8 @@
 # @typedstandards/cli
 
 Sign, withdraw, attest to, build a commitment view for, and verify
-[Typed Standards](https://typedstandards.org) records from the command line. It is a
+[Typed Standards](https://typedstandards.org) records from the command line, and sign
+a host's declaration of its own identity. It is a
 thin program over the two reference cores, [`@typedstandards/produce-core`](https://www.npmjs.com/package/@typedstandards/produce-core)
 and [`@typedstandards/verify-core`](https://www.npmjs.com/package/@typedstandards/verify-core):
 every hash and signature comes from them, so a record this CLI signs is byte for byte
@@ -28,7 +29,7 @@ npx @typedstandards/cli <command>           # or without installing
 
 ## The signing key
 
-`sign`, `withdraw` and `attest` read the signing seed from one environment variable:
+`sign`, `declare`, `withdraw` and `attest` read the signing seed from one environment variable:
 
 ```
 TYPEDSTANDARDS_SIGNING_SEED_B64   the standard base64 of a 32-byte Ed25519 seed (44 characters, ending in "=")
@@ -129,6 +130,35 @@ covers the assertion, not that the revision exists.
 `{package, envelopeHash, signature}`. If that verification fails, it exits 1 and
 prints nothing on stdout.
 
+### `declare`
+
+```sh
+typedstandards declare --input <file|->
+```
+
+Signs a host's declaration, a `content/host/v1` record (specification §8.15, hub
+ADR-0040), built by produce-core's `buildHostNode`. The input is one JSON object:
+
+| Field | Required | Value |
+|---|---|---|
+| `hostIdentifier` | yes | the host's `https` origin: `https://`, the name in lower case (an internationalized name in its ASCII form), `:` and the port only when it is not 443; no path, query, fragment or trailing `/` |
+| `signer` | yes | as for `withdraw`: `bindingTier` and `displayName`, and `identifier`, filled as for `sign` when absent |
+| `listIn` | to be listed | the indexes the host asks to be listed in, each named by its origin, for example `["https://typedstandards.org"]` |
+| `displayName` | to be listed | the name the host writes for an index to show; not `signer.displayName` |
+| `recordsList`, `filterPolicy`, `governance` | no | addresses: the host's records list, filter policy and governance documentation |
+| `claimTypesServed` | no | the `type` values of the records the host serves |
+| `retention` | no | `"indefinite"`, or a duration |
+| `requiresAdversarialEvalOnPublication` | no | `true`, `false`, or `{required, minOverallScore, minEvaluatorBindingTier}`, each floor `null` for none |
+| `type` | no | `content/host/v1` when present |
+| `packageId`, `createdAt`, `signingKeyId` | no | filled as for `sign` when absent |
+
+Any other key exits 2 and names it, and a field produce-core refuses exits 2 with its
+`buildHostNode:` message. A declaration with `hostIdentifier` alone is valid; an index
+lists a host only when `listIn` names it and `displayName` is present, among its other
+rules (§8.15.4). `declare` verifies its own result offline before printing
+`{package, envelopeHash, signature}`, the shape `sign` prints, so `view` and `verify`
+read it.
+
 ### `withdraw`
 
 ```sh
@@ -202,9 +232,10 @@ and prints it with the signed package inline. Every signed claim in the view is 
 from the package; the flags supply only what a host decides. `--visibility` is
 required and never defaulted. For a self-certifying signer (a `did:key` at
 `bindingTier` `pseudonymous`) the view omits `trustRegistryUrl`; any other signer
-needs `--trust-registry-url`. `--attestation` carries a lifecycle attestation that
-`withdraw` or `attest` printed (`withdraws`, `reinstates`, `supersedes` or `revises`)
-into the view's `lifecycleAttestations`; `--withdrawal` is an alias, and both may be
+needs `--trust-registry-url`, and so does a host's declaration, whatever its signer:
+its file names the host's trust registry (hub ADR-0040 §C). `--attestation` carries a
+lifecycle attestation that `withdraw` or `attest` printed (`withdraws`, `reinstates`,
+`supersedes` or `revises`) into the view's `lifecycleAttestations`; `--withdrawal` is an alias, and both may be
 given. Each must target this record. A `corroborates` or `contradicts` node exits 2:
 this version carries no claim-to-claim node in a view. The view's `lifecycle` is what
 verify-core's `verifyLifecycleChain` reads from the carried nodes: `active`,
@@ -274,12 +305,65 @@ contradicts it. It does not mean a registry vouches for the key: that is
 `checks.keyTrust` in `--json`. A withdrawn record still verifies; its status
 is `lifecycle.status`.
 
+## A host's declaration
+
+A host states its own identity with a signed declaration and serves it at
+`/.well-known/typed-host.json` on its own origin (specification §8.15.3). The file is
+the declaration's commitment view with the package inline, and it names the host's
+trust registry. An index that lists hosts reads it from there and from nowhere else.
+
+1. Write the declaration's input, `host.json`:
+
+   ```json
+   {
+     "hostIdentifier": "https://records.example.org",
+     "displayName": "Example Records",
+     "listIn": ["https://typedstandards.org"],
+     "recordsList": "https://records.example.org/records.json",
+     "signer": { "bindingTier": "organization", "identifier": "<the identifier your registry binds the key to>", "displayName": "Example Records" },
+     "signingKeyId": "<the key's kid in your registry>"
+   }
+   ```
+
+2. Sign it with a key that is active in the trust registry the host serves at
+   `/.well-known/typed-publisher.json` on the same origin, then build and check the
+   file:
+
+   ```sh
+   typedstandards declare --input host.json > declaration.json
+   typedstandards view --signed declaration.json --visibility public \
+     --trust-registry-url https://records.example.org/.well-known/typed-publisher.json > typed-host.json
+   typedstandards verify --input typed-host.json
+   ```
+
+3. Serve `typed-host.json` at `https://records.example.org/.well-known/typed-host.json`.
+   Keep `declaration.json`: a withdrawal is built from it.
+
+To withdraw, sign an `attestation/withdraws/v1` of the declaration under the
+declaration's own key, with its `signer`, and serve the file again with the withdrawal
+carried in `lifecycleAttestations`:
+
+```sh
+typedstandards withdraw --input withdraw.json > withdrawal.json
+typedstandards view --signed declaration.json --visibility public \
+  --trust-registry-url https://records.example.org/.well-known/typed-publisher.json \
+  --withdrawal withdrawal.json > typed-host.json
+typedstandards verify --input typed-host.json --json   # lifecycle.status: "withdrawn"
+```
+
+`withdraw.json` names `targetNodeId`, the declaration's `envelopeHash`, a `reason`, and
+the declaration's `signer`. A withdrawal signed by any other key does not change the
+declaration's status (§8.10.1). To be listed again, sign a new declaration.
+
+The CLI makes no network request, so a declaration it signs carries no timestamp and
+no transparency-log entry; an index does not require either (§8.15.4 rule 5).
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | verification failed: `sign`'s, `withdraw`'s or `attest`'s own result, `view`'s input, or `verify`'s record |
+| 1 | verification failed: `sign`'s, `declare`'s, `withdraw`'s or `attest`'s own result, `view`'s input, or `verify`'s record |
 | 2 | usage or input error |
 | 3 | the signing seed's variable is missing or malformed |
 | 4 | internal error |

@@ -3,6 +3,7 @@
 // diagnostics on stderr; a stated exit code.
 
 import { ATTEST_OPTIONS, attestCommand, type AttestValues } from './attest.ts';
+import { DECLARE_OPTIONS, declareCommand, type DeclareValues } from './declare.ts';
 import { CliError, EXIT, type ExitCode } from './errors.ts';
 import type { Io } from './io.ts';
 import { SEED_VARIABLE } from './seed.ts';
@@ -18,6 +19,11 @@ export const USAGE = `Usage: typedstandards <command> [options]
             v0.1 input. --output-file signs the file under raw-bytes/v1: inline, or by
             reference with --output-url. Verifies the result offline before printing
             {package, envelopeHash, signature}.
+  declare   --input <file|->
+            Build and sign a host's declaration, a content/host/v1 record: hostIdentifier,
+            signer and the declaration's optional fields (JSON). Verifies the result
+            offline before printing {package, envelopeHash, signature}, which view
+            makes into the file a host serves at /.well-known/typed-host.json.
   withdraw  --input <file|->
             Sign an attestation/withdraws/v1 for a record. Prints {node, nodeId, signature}.
   attest    --input <file|->
@@ -34,7 +40,7 @@ export const USAGE = `Usage: typedstandards <command> [options]
             Prints {ok, nodeId, failures}; --json adds every check's fields and the
             lifecycle resolution.
 
-sign, withdraw and attest read the signing seed from ${SEED_VARIABLE}
+sign, declare, withdraw and attest read the signing seed from ${SEED_VARIABLE}
 (the standard base64 of a 32-byte Ed25519 seed). It is never an argument.
 
 Exit codes: 0 ok, 1 verification failed, 2 usage or input error,
@@ -47,6 +53,7 @@ const printed = (document: unknown) => ({ document, code: EXIT.ok });
 
 const COMMANDS: Record<string, { options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>; run: Command }> = {
   sign: { options: SIGN_OPTIONS, run: async (v, io) => printed(await signCommand(v as SignValues, io)) },
+  declare: { options: DECLARE_OPTIONS, run: async (v, io) => printed(await declareCommand(v as DeclareValues, io)) },
   withdraw: { options: WITHDRAW_OPTIONS, run: async (v, io) => printed(await withdrawCommand(v as WithdrawValues, io)) },
   attest: { options: ATTEST_OPTIONS, run: async (v, io) => printed(await attestCommand(v as AttestValues, io)) },
   view: { options: VIEW_OPTIONS, run: async (v, io) => printed(await viewCommand(v as ViewValues, io)) },
