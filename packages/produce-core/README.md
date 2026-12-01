@@ -1,8 +1,8 @@
 # @typedstandards/produce-core
 
 The portable, **I/O-free** producer core for [Typed Standards][ts] record
-packages — envelope, attestation and layout assembly (spec §8.1, §8.12,
-§8.14), the Ed25519ph signing mechanism (§8.3.1), pure external-proof codecs
+packages — envelope, attestation, layout and host assembly (spec §8.1, §8.12,
+§8.14, §8.15), the Ed25519ph signing mechanism (§8.3.1), pure external-proof codecs
 (RFC 3161 `TimeStampReq`, Rekor `hashedrekord`), the §8.8.1 commitment view, and generic
 PROV-O helpers. Its verification counterpart is
 [`@typedstandards/verify-core`][vc] — a load-bearing runtime dependency
@@ -216,6 +216,40 @@ the type URI, re-exported from verify-core.
 the target with at release. It is emitted after `releasedAt` only when
 supplied, so a publication attestation built without it has the bytes 0.8.0
 emits; any other sub-type ignores it.
+
+## Host nodes
+
+`buildHostNode(input)` builds an unsigned `content/host/v1` node (spec §8.15,
+hub ADR-0040) and its nodeId: a host's declaration of its own identity. The
+node is the structural primitive, then the §8.15.1 payload fields present, in
+the table's order (`hostIdentifier`, `claimTypesServed`, `filterPolicy`,
+`governance`, `retention`, `requiresAdversarialEvalOnPublication`, `listIn`,
+`displayName`, `recordsList`), then `contentHash` under legacy-json/v1. It
+carries no `targetNodeId` and no `output`. `packageId`, `createdAt`,
+`signingKeyId` and `signer` are inputs, as for `buildLayoutNode`. Sign the
+nodeId with `signEnvelopeHash` as for any node.
+
+Only `hostIdentifier` is required: an `https` origin in the §8.15.1 form, which
+is `https://`, the host's name in lower case (an internationalized name in its
+ASCII form), and `:` and the port only when the port is not 443, with no path,
+query, fragment or trailing `/`. A declaration of `hostIdentifier` alone is
+valid, and no index lists it; `listIn` and `displayName` are what an index
+needs (§8.15.4), and the builder does not require them.
+
+The builder throws a `HostNodeError` (its `name`; its `field` names the input
+member; its message starts `buildHostNode:`) when the payload does not meet the
+§8.15.1 table: `hostIdentifier` missing or not in that form; an optional field
+of the wrong type; an empty `listIn`, or an entry of it not in that form; an
+empty `displayName`; a `requiresAdversarialEvalOnPublication` object without
+each of `required`, `minOverallScore` and `minEvaluatorBindingTier`, with one
+of the wrong type, or with another member; or an input member the table does
+not name, `type` among them. An address field (`filterPolicy`, `governance`,
+`recordsList`) is checked as a string only. `CONTENT_HOST` is the type URI,
+re-exported from verify-core.
+
+A host serves its declaration's commitment view, with the package inline, at
+`/.well-known/typed-host.json` (§8.15.3); `@typedstandards/cli`'s `declare`
+and `view` make that file.
 
 ## Non-goals
 
