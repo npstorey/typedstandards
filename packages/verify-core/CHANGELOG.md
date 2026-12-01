@@ -6,6 +6,16 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## Unreleased
+
+**A minor bump**: a new export, and a type URI check #12 newly reads `ok`.
+
+- **`content/host/v1` is registered (hub ADR-0040; spec §8.15).** New export `CONTENT_HOST`
+  (`'content/host/v1'`). `KNOWN_TYPE_URIS` holds nineteen entries: `content/analysis/v1`,
+  `content/layout/v1`, then `content/host/v1`, then the sixteen attestation sub-types in the §8.12.1
+  table order, unchanged. Check #12 reads `ok` for a host declaration, where it read `unknown_type`.
+  No payload check is added: a host node's envelope verifies as any node's (§8.15.6, ADR-0040 §G).
+
 ## 0.15.4 — 2026-11-13
 
 The S3-A patch (anchor npstorey/civic-ai-tools#318). **A patch**: no export, signature or type
