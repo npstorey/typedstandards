@@ -1,0 +1,11 @@
+{
+  "hostIdentifier": "https://records.example.org",
+  "displayName": "Example Records",
+  "listIn": ["https://typedstandards.org"],
+  "recordsList": "https://records.example.org/records.json",
+  "claimTypesServed": ["content/analysis/v1"],
+  "filterPolicy": "https://records.example.org/policy/filter",
+  "governance": "https://records.example.org/policy/governance",
+  "retention": "indefinite",
+  "requiresAdversarialEvalOnPublication": false
+}

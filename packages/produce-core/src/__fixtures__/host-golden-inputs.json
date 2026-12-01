@@ -1,0 +1,22 @@
+{
+  "s8151": {
+    "packageId": "cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa",
+    "createdAt": "2026-12-01T00:00:00.000Z",
+    "signingKeyId": "adopter:test-key-1",
+    "signer": {
+      "bindingTier": "organization",
+      "identifier": "adopter:example-host",
+      "displayName": "Example Host"
+    }
+  },
+  "website": {
+    "packageId": "dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb",
+    "createdAt": "2026-12-01T00:00:01.000Z",
+    "signingKeyId": "adopter:test-key-1",
+    "signer": {
+      "bindingTier": "organization",
+      "identifier": "adopter:example-host",
+      "displayName": "Example Host"
+    }
+  }
+}

@@ -46,6 +46,9 @@ test('index exports the produce-core API surface', async () => {
     'buildAttestationNode',
     // the content/layout/v1 builder (hub ADR-0034, spec §8.14)
     'buildLayoutNode',
+    // the content/host/v1 builder and its error (hub ADR-0040, spec §8.15)
+    'buildHostNode',
+    'HostNodeError',
     // signing mechanism (caller-supplied key + kid)
     'signEnvelopeHash',
     'derivePublicKeySpki',
@@ -91,6 +94,7 @@ test('index exports the produce-core API surface', async () => {
     'ATTESTATION_LOCATED_AT',
     'ATTESTATION_EVALUATES',
     'CONTENT_LAYOUT',
+    'CONTENT_HOST',
     'LEGACY_JSON_CANONICALIZATION',
     'DATHERE_AG_JUPYTER_CANONICALIZATION',
     'PROV_NS',
@@ -155,4 +159,13 @@ test('CONTENT_LAYOUT is re-exported with verify-core\'s value', async () => {
   const verifyCore = (await import('@typedstandards/verify-core')) as Record<string, unknown>;
   assert.equal(verifyCore['CONTENT_LAYOUT'], 'content/layout/v1');
   assert.equal(api['CONTENT_LAYOUT'], verifyCore['CONTENT_LAYOUT']);
+});
+
+// CONTENT_HOST is defined once in verify-core, which registers it for check #12
+// (hub ADR-0040), and re-exported here as CONTENT_LAYOUT is.
+test('CONTENT_HOST is re-exported with verify-core\'s value', async () => {
+  const api = (await import('./index.ts')) as Record<string, unknown>;
+  const verifyCore = (await import('@typedstandards/verify-core')) as Record<string, unknown>;
+  assert.equal(verifyCore['CONTENT_HOST'], 'content/host/v1');
+  assert.equal(api['CONTENT_HOST'], verifyCore['CONTENT_HOST']);
 });

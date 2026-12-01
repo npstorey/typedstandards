@@ -529,3 +529,90 @@ test('round-trip (layout): one payload byte changed after signing reads #1 alter
   assert.equal(result.contentHash?.status, 'content_hash_mismatch', '#4');
   assert.deepEqual(result.typeResolution, { status: 'ok', type: CONTENT_LAYOUT }, '#12');
 });
+
+// --- The content/host/v1 node (spec §8.15, hub ADR-0040) ---
+//
+// The committed host golden (`__fixtures__/host-golden.node.json`, built from the
+// spec §8.15.1 payload; provenance in `__fixtures__/README.md`), signed with a
+// seed made here and verified offline against a test registry that binds the key
+// to the golden's signer. verify-core registers the type, so check #12 reads
+// `ok`, and verifies the node's envelope as any node's; it runs no payload check
+// (§8.15.6, ADR-0040 §G). The type is written out, not imported, so this test
+// reads the base's verify-core as it is.
+
+const CONTENT_HOST_URI = 'content/host/v1';
+const HOST_GOLDEN = JSON.parse(
+  readFileSync(new URL('./__fixtures__/host-golden.node.json', import.meta.url), 'utf8'),
+) as Record<string, unknown> & {
+  metadata: { signingKeyId: string };
+  signer: SignerIdentity;
+};
+
+function signHostGolden() {
+  const seed = makeSeed();
+  const nodeId = computeEnvelopeHash(HOST_GOLDEN);
+  const kid = HOST_GOLDEN.metadata.signingKeyId;
+  const signed = signEnvelopeHash(nodeId, seed, kid);
+  const registry: TrustRegistry = {
+    keys: [
+      {
+        kid,
+        publicKey: signed.publicKey,
+        status: 'active',
+        activatedAt: '2026-01-01T00:00:00.000Z',
+        deprecatedAt: null,
+        revokedAt: null,
+        signerIdentity: HOST_GOLDEN.signer,
+      },
+    ],
+  };
+  return { nodeId, signed, registry };
+}
+
+test('round-trip (host): the golden host node, signed, reads #1 verified, #2 true, #3 ok, #4 ok, #5 active, #12 ok, #13 match offline', async () => {
+  const { nodeId, signed, registry } = signHostGolden();
+  const result = await verifyEvidence(
+    {
+      package: storageRoundTrip(HOST_GOLDEN),
+      packageHash: nodeId,
+      signature: { ...signed } as unknown as VerifySignatureEnvelope,
+    },
+    { registry, fetch: offlineFetch },
+  );
+
+  assert.deepEqual(result.envelopeIntegrity, { status: 'verified' }, '#1');
+  assert.equal(result.hashMatch, true, '#1 hashMatch');
+  assert.equal(result.hasSigning, true, '#2 hasSigning');
+  assert.equal(result.signatureValid, true, '#2 signatureValid');
+  assert.deepEqual(
+    result.contentCanonicalization,
+    { status: 'ok', rule: LEGACY_JSON_CANONICALIZATION },
+    '#3',
+  );
+  assert.equal(result.contentHash?.status, 'ok', '#4');
+  assert.equal(result.contentHash?.matched, 'sha256', '#4 matched algorithm');
+  assert.deepEqual(result.typeResolution, { status: 'ok', type: CONTENT_HOST_URI }, '#12');
+  assert.equal(result.nodeId, nodeId, '#13 nodeId');
+  assert.equal(result.recomputedHash, nodeId, '#13 recomputedHash');
+  // ADR-0040 §D rule 3 reads check #5: the key active in the host's registry.
+  assert.equal(result.keyTrust?.status, 'active', '#5');
+  assert.equal(result.signingKeyIdConsistency?.status, 'ok', '#6');
+  assert.equal(result.signerIdentity?.status, 'ok', '#14');
+});
+
+test('round-trip (host): one payload byte changed after signing reads #1 altered and #4 content_hash_mismatch', async () => {
+  const { nodeId, signed, registry } = signHostGolden();
+  const tampered = storageRoundTrip(HOST_GOLDEN);
+  tampered['listIn'] = ['https://other-index.example'];
+  const result = await verifyEvidence(
+    {
+      package: tampered,
+      packageHash: nodeId,
+      signature: { ...signed } as unknown as VerifySignatureEnvelope,
+    },
+    { registry, fetch: offlineFetch },
+  );
+  assert.deepEqual(result.envelopeIntegrity, { status: 'altered' }, '#1');
+  assert.equal(result.contentHash?.status, 'content_hash_mismatch', '#4');
+  assert.deepEqual(result.typeResolution, { status: 'ok', type: CONTENT_HOST_URI }, '#12');
+});
