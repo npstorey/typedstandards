@@ -3,7 +3,7 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## 0.1.4 — 2026-12-01
+## 0.1.4 — 2026-12-03
 
 The TS-INDEX release (typedstandards#188). **A patch**: no new export and no change to what it
 builds, checks or reports. It moves to `@typedstandards/produce-core` `^0.10.0` and
