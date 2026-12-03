@@ -3,6 +3,14 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.1.4 — 2026-12-03
+
+The TS-INDEX release (typedstandards#188). **A patch**: no new export and no change to what it
+builds, checks or reports. It moves to `@typedstandards/produce-core` `^0.10.0` and
+`@typedstandards/verify-core` `^0.16.0`. `verify` fails a served record on the alarm statuses of
+checks #1, #2, #4, #5, #6, #9 and #14 only, as before: check #12's new `ok` for a `content/host/v1`
+node is not one `verify` reads.
+
 ## 0.1.3 — 2026-10-30
 
 The R10 release (civic-ai-tools#289). **A patch**: no new export and no change to what it builds,
