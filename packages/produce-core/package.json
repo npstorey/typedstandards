@@ -36,8 +36,8 @@
     "@typedstandards/verify-core": "^0.16.0"
   },
   "devDependencies": {
-    "@types/node": "^22",
-    "@typescript-eslint/parser": "^8.72.1",
+    "@types/node": "^22.20.7",
+    "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^9",
     "typescript": "^6.0.3"
   },
