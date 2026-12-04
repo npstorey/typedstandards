@@ -561,6 +561,43 @@ test('the daily check run twice in a day changes nothing further', async () => {
   assert.equal(JSON.stringify([[...db.hosts], [...db.listedDays], [...db.months]]), snapshot);
 });
 
+// --- One entry's error never stops the run for the others -----------------------------
+
+test('an error while verifying a fetched declaration reads as refuse-signature', async () => {
+  const d = declaration({ origin: ORIGIN, key: KEY });
+  const r = await outcomeOf(ORIGIN, hostFiles(ORIGIN, { ...d.view, lifecycleAttestations: 42 }, REGISTRY));
+  assert.deepEqual(r.outcome, { kind: 'failed', refusal: { id: 'refuse-signature', text: ruled('refuse-signature') } });
+});
+
+test('an error in one entry\'s check leaves its row as it was, keeps it in the file, logs its class only, and the run goes on', async () => {
+  const { runDailyCheck, checkEntry } = await check();
+  const first = 'https://first.example.net';
+  const db = memoryDb(await statements(), [['2026-11-05', 'a.example.net', 1], ['2026-11-06', 'b.example.net', 1], ['2026-11-07', 'c.example.net', 1]]);
+  const before = {
+    origin: first, listed_day: '2026-11-01', checked_day: '2026-12-09', good_day: '2026-12-09', latest_result: 'passed', withdrawn: false,
+    withdrawn_node_ids: [], display_name: 'First', records_list: null, filter_policy: null, governance: null,
+  };
+  db.hosts.set(first, { ...before });
+  const d = declaration({ origin: ORIGIN, key: KEY });
+  const served = servedBy(hostFiles(ORIGIN, d.view, REGISTRY));
+  const lines: string[] = [];
+  const report = await runDailyCheck({
+    query: db.query,
+    entries: [first, ORIGIN],
+    now: DAY('2026-12-10'),
+    check: async (e: unknown) => {
+      if (e === first) throw new TypeError('a message that names nothing here');
+      return checkEntry(e, served.fetchText);
+    },
+    log: (line: string) => lines.push(line),
+  });
+  assert.equal(db.hosts.get(ORIGIN)?.listed_day, '2026-12-10', 'the second entry is still checked');
+  assert.deepEqual(db.hosts.get(first), before, 'the first origin\'s row is unchanged, and not deleted');
+  assert.deepEqual(report.monthsStored, ['2026-11'], 'the months are still stored');
+  assert.equal(report.removed, 0);
+  assert.deepEqual(lines, ['publisher index: one entry\'s check failed (TypeError)']);
+});
+
 // --- I12: the schedule, the only writer, the secret -----------------------------------
 
 test('I12: vercel.json runs the check\'s route once a day', () => {

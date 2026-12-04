@@ -397,16 +397,23 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
   }
 
   // The site's verify path, with the registry fetched from the declared URL; verify-core sends no request.
-  const input = buildVerifyInput(commitment, pkg, { offline: true });
-  const lifecycle = resolveCarriedLifecycle(commitment, registry, 'declared-url');
-  const result = await runVerify(input, registry, lifecycle, 'declared-url', { offline: true });
-  const signals = checkSignalsOf(
-    result,
-    { kind: 'fetched', url: registryUrl, available: true, provenance: 'declared-url' },
-    hasKeyDerivedSigner(pkg),
-    true,
-  );
-  const rejected = signals.some((s) => s.signal.tier === 'alarm' && !READ_BY_OWN_RULE.has(s.num));
+  // An error while verifying is a §9.2 rejection, rule 3's refuse-signature.
+  let result: Awaited<ReturnType<typeof runVerify>>;
+  let rejected: boolean;
+  try {
+    const input = buildVerifyInput(commitment, pkg, { offline: true });
+    const lifecycle = resolveCarriedLifecycle(commitment, registry, 'declared-url');
+    result = await runVerify(input, registry, lifecycle, 'declared-url', { offline: true });
+    const signals = checkSignalsOf(
+      result,
+      { kind: 'fetched', url: registryUrl, available: true, provenance: 'declared-url' },
+      hasKeyDerivedSigner(pkg),
+      true,
+    );
+    rejected = signals.some((s) => s.signal.tier === 'alarm' && !READ_BY_OWN_RULE.has(s.num));
+  } catch {
+    return { kind: 'failed', refusal: refuse('refuse-signature') };
+  }
   if (!result.hasSigning || result.signatureValid !== true || rejected) return { kind: 'failed', refusal: refuse('refuse-signature') };
   if (result.keyTrust?.status !== 'active') return { kind: 'failed', refusal: refuse('refuse-key-inactive') };
 
@@ -652,8 +659,10 @@ export async function runDailyCheck(opts: {
   entries: unknown;
   now: number;
   check: (entry: unknown) => Promise<{ origin: string | null; outcome: Outcome }>;
+  log?: (line: string) => void;
 }): Promise<RunReport> {
   const { query, now, check } = opts;
+  const log = opts.log ?? ((line: string) => console.error(line));
   const today = utcDay(now);
   const prevRows = new Map<string, HostRow>();
   for (const r of await query(HOSTS_SQL, [])) {
@@ -665,7 +674,19 @@ export async function runDailyCheck(opts: {
   let listed = 0;
   const entries = Array.isArray(opts.entries) ? opts.entries : [];
   for (const entry of entries) {
-    const { origin, outcome } = await check(entry);
+    // One entry's error never stops the run for the others: its row stays as it was,
+    // its origin stays in the file's set so the row is kept, and the error is logged
+    // as a class only.
+    let checked: { origin: string | null; outcome: Outcome };
+    try {
+      checked = await check(entry);
+    } catch (err) {
+      log(`publisher index: one entry's check failed (${err instanceof Error ? err.name : typeof err})`);
+      const ruled = entryRule(entry);
+      if ('origin' in ruled && !inFile.includes(ruled.origin)) inFile.push(ruled.origin);
+      continue;
+    }
+    const { origin, outcome } = checked;
     if (origin === null || inFile.includes(origin)) continue;
     inFile.push(origin);
     const prev = prevRows.get(origin);
@@ -751,7 +772,7 @@ export async function handleCheckRequest(
     return new Response(null, { status: 503, headers });
   }
   try {
-    const report = await runDailyCheck({ query, entries: deps.entries, now: deps.now(), check: deps.check });
+    const report = await runDailyCheck({ query, entries: deps.entries, now: deps.now(), check: deps.check, log });
     for (const path of PATHS_TO_REVALIDATE) deps.revalidate(path);
     return Response.json(report, { headers });
   } catch (err) {
