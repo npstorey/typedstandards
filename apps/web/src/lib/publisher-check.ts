@@ -24,7 +24,9 @@
  *     carried and does not verify offline refuses.
  *   - 6. Not withdrawn: check #10's status, read by verify-core's
  *     `verifyLifecycleChain` with the registry fetched from the declared URL. A
- *     withdrawn host is not listed; it is not a refusal.
+ *     withdrawn host is not listed; it is not a refusal. It is read once the
+ *     signature verifies, before rule 3's key status, so a withdrawal holds
+ *     whatever that key's status.
  *
  * WHAT IS FETCHED. For each origin, two addresses on that origin: the
  * declaration file, and the key registry it names. Nothing else: verify-core gets
@@ -415,6 +417,20 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
     return { kind: 'failed', refusal: refuse('refuse-signature') };
   }
   if (!result.hasSigning || result.signatureValid !== true || rejected) return { kind: 'failed', refusal: refuse('refuse-signature') };
+
+  // Rule 6 before the key's status: a declaration whose signature verifies and whose
+  // check #10 reads withdrawn is withdrawn, whatever its key's status.
+  if (result.lifecycle.status !== 'active') {
+    return {
+      kind: 'passed',
+      nodeId: result.nodeId ?? commitment.packageHash,
+      withdrawn: true,
+      displayName: optionalString(pkg.displayName) ?? '',
+      recordsList: optionalString(pkg.recordsList),
+      filterPolicy: optionalString(pkg.filterPolicy),
+      governance: optionalString(pkg.governance),
+    };
+  }
   if (result.keyTrust?.status !== 'active') return { kind: 'failed', refusal: refuse('refuse-key-inactive') };
 
   // Rule 4: consent and a name.

@@ -561,6 +561,26 @@ test('the daily check run twice in a day changes nothing further', async () => {
   assert.equal(JSON.stringify([[...db.hosts], [...db.listedDays], [...db.months]]), snapshot);
 });
 
+// --- Withdrawal first -------------------------------------------------------------------
+
+test('a declaration whose signature verifies and whose check #10 reads withdrawn is withdrawn, whatever its key\'s status', async () => {
+  const { indexFile } = await index();
+  for (const status of ['deprecated', 'revoked'] as const) {
+    const db = memoryDb(await statements());
+    const d = declaration({ origin: ORIGIN, key: KEY });
+    await run(db, [ORIGIN], hostFiles(ORIGIN, d.view, REGISTRY), '2026-12-10');
+    assert.equal((await page(db, '2026-12-10')).state, 'listed');
+    await run(db, [ORIGIN], hostFiles(ORIGIN, withWithdrawal(d, KEY), registry([{ key: KEY, status }])), '2026-12-11');
+    const p = await page(db, '2026-12-11');
+    assert.equal(p.state, 'empty', `${status}: off the page at that run`);
+    assert.deepEqual(indexFile(p.state === 'listed' ? p.publishers : []).publishers, [], `${status}: off the file`);
+    assert.deepEqual(db.hosts.get(ORIGIN)?.withdrawn_node_ids, [d.nodeId]);
+    // Withdrawn, its registry no longer served: it stays off (declare-daily-check, declare-withdraw-leaves).
+    await run(db, [ORIGIN], { [`${ORIGIN}/.well-known/typed-host.json`]: withWithdrawal(d, KEY) }, '2026-12-12');
+    assert.equal((await page(db, '2026-12-12')).state, 'empty', `${status}: stays off`);
+  }
+});
+
 // --- One entry's error never stops the run for the others -----------------------------
 
 test('an error while verifying a fetched declaration reads as refuse-signature', async () => {
