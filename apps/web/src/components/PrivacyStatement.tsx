@@ -181,29 +181,56 @@ export const PRIVACY_LAST_CHANGED = "2026-12-01";
 
 /**
  * typedstandards#143's note on the lookup count, which the footer and the verify
- * pages link (`#lookups`), as TS-INDEX's W0-06 = A rules it (typedstandards#188):
- * `lookups-monthly`, whose third sentence links the Usage page, where the totals
- * by finished month are published; and `lookup-defined`, the definition of a
- * lookup. No total and no counted day is printed here.
+ * pages link (`#lookups`), as TS-INDEX rules it (typedstandards#188):
+ * `lookups-listed` (W0-18), which links the Usage page, where the totals by
+ * finished month are published, and the Publishers page, where a listed
+ * website's own count is; `lookup-defined`, the definition of a lookup; and what
+ * the publisher index's daily check keeps (`privacy-check-keeps`, W0-20) and for
+ * how long (`privacy-check-retention-latest`, W0-22 = C). No total and no counted
+ * day is printed here.
  */
 function LookupsSection() {
   return (
     <Section id="lookups" title="What this site's own code counts">
-      <p data-statement="lookups-monthly">
+      <p data-statement="lookups-listed">
         This site counts the website of each record you verify from a link you
         open, and the day. The count keeps no network address, no cookie, no
-        identifier, and never the record. This site publishes only totals across
-        all websites, for finished months, on{" "}
+        identifier, and never the record. This site publishes totals across all
+        websites, for finished months, on{" "}
         <a href="/usage" className={LINK}>
           the Usage page
         </a>
-        . To verify without being counted, drop in a saved bundle, or verify
-        offline with the <External href={CLI_URL}>command-line tool</External>.
-        When any verifier fetches a record, that record&apos;s own server sees the
-        fetch. Only verifying a saved bundle offline avoids that.
+        . It publishes a website&apos;s own count only while that website is
+        listed on{" "}
+        <a href="/publishers" className={LINK}>
+          the Publishers page
+        </a>
+        , from the day it was listed. It publishes no other website&apos;s count.
+        To verify without being counted, drop in a saved bundle, or verify offline
+        with the <External href={CLI_URL}>command-line tool</External>. When any
+        verifier fetches a record, that record&apos;s own server sees the fetch.
+        Only verifying a saved bundle offline avoids that.
       </p>
       <p data-statement="lookup-defined">
         A lookup is one opening of a link to a record, whether or not it verifies.
+      </p>
+      <p data-statement="privacy-check-keeps">
+        Once a day, this site&apos;s server fetches two files from the website of
+        each publisher that asked to be listed. They are its declaration file,
+        which carries any withdrawal of it, and its key registry. For each
+        publisher it keeps the day it was listed, the days of its latest and last
+        good checks, and whether it has withdrawn. After a month ends, it keeps
+        that month&apos;s total across all websites, and whether the total is
+        published. Until then it keeps the days in that month on which each
+        publisher was listed. None of it records anything about any one reader.
+      </p>
+      <p data-statement="privacy-check-retention-latest">
+        Each daily check replaces the result of the check before it. A
+        publisher&apos;s result is kept until its website&apos;s origin leaves the
+        repository&apos;s file, and is then removed. The days in a month on which a
+        publisher was listed are removed once that month&apos;s total is kept. The
+        check on a pull request is separate: its report stays public in the
+        typedstandards repository.
       </p>
     </Section>
   );
@@ -214,9 +241,10 @@ export function PrivacyStatement({
   lookupCount = null,
 }: {
   analytics: AnalyticsConfig | null;
-  /** The lookup count (typedstandards#143), when this build counts. Its totals are
-   *  not printed: the totals by finished month are on `/usage` (typedstandards#188). */
-  lookupCount?: { totals: LookupTotals | null } | null;
+  /** The lookup count (typedstandards#143), when this build counts. No total is
+   *  printed or read: the totals by finished month are on `/usage`
+   *  (typedstandards#188). Any value but `null` reads as the count on. */
+  lookupCount?: { totals?: LookupTotals | null } | null;
 }) {
   const plausible = analytics?.service === "plausible";
   return (
@@ -246,10 +274,11 @@ export function PrivacyStatement({
       )}
 
       <Section id="serves" title="What this site serves">
-        <p data-statement="serves">
+        <p data-statement="serves-files">
           This site serves its pages and the scripts, styles, fonts and images
-          they use. It also serves two files other sites may read: the list of
-          publishers it recognizes, and the verify badge image.
+          they use. It also serves three files other sites may read. They are the
+          list of publishers it recognizes, the list of publishers on the
+          Publishers page, and the verify badge image.
         </p>
         {lookupCount ? (
           <p data-statement="hosting">

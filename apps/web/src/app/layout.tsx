@@ -71,6 +71,9 @@ export default function RootLayout({
                 <Link href="/examples" className="hover:text-accent">
                   Examples
                 </Link>
+                <Link href="/publishers" className="hover:text-accent">
+                  Publishers
+                </Link>
                 <Link href="/roadmap" className="hover:text-accent">
                   Roadmap
                 </Link>

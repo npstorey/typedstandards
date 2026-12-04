@@ -199,10 +199,14 @@ export function UsageStatement({
               A month&apos;s total appears after the month ends. Months and days are
               counted in Coordinated Universal Time (UTC).
             </p>
-            <p data-statement="usage-withheld">
+            <p data-statement="usage-withheld-listed">
               A month&apos;s total is published only if at least three websites were
-              looked up that month. That way no total is the count of just one or
-              two websites.
+              looked up on days when they were not on{" "}
+              <a href="/publishers" className={LINK}>
+                the Publishers page
+              </a>
+              . The rule makes it harder to work out, from the totals and the listed
+              counts, how often one or two unlisted websites were looked up.
             </p>
             {usage.state === "months" && usage.firstDay !== null && (
               <p data-statement="usage-first-day">

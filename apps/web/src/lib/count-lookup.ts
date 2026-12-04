@@ -2,6 +2,8 @@ import { after } from "next/server";
 import { headers } from "next/headers";
 import { LOOKUP_WRITE_TIMEOUT_MS, recordLookup, type LookupMonth, type LookupTotals } from "./lookup-count.ts";
 import { SITE_LOOKUP_COUNT, siteLookupStore } from "./site-lookup-count.ts";
+import { readPublishers, type Publishers, type StoredMonth } from "./publisher-index.ts";
+import { sitePublisherStore } from "./site-publisher-index.ts";
 
 /**
  * Count this request's lookup, after the response (typedstandards#143; IMPL
@@ -37,6 +39,51 @@ export async function lookupTotals(): Promise<LookupTotals | null> {
     console.error(`lookup count: totals read failed (${err instanceof Error ? err.name : typeof err})`);
     return null;
   }
+}
+
+/** `read()`, or `null` when it fails or takes longer than `LOOKUP_WRITE_TIMEOUT_MS`; a failure is logged as a class only. */
+async function timedRead<T>(what: string, read: () => Promise<T>): Promise<T | null> {
+  if (!SITE_LOOKUP_COUNT) return null;
+  try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), LOOKUP_WRITE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([read(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.error(`lookup count: ${what} read failed (${err instanceof Error ? err.name : typeof err})`);
+    return null;
+  }
+}
+
+/**
+ * The publisher index for `/publishers` and its machine-readable file
+ * (typedstandards#188, phase T2): the listed hosts with their counts at `now`, or
+ * `null` when the read fails.
+ */
+export async function lookupPublishers(now: number): Promise<Publishers | null> {
+  return timedRead("publishers", async () => {
+    const store = await sitePublisherStore();
+    if (!store) throw new Error("no store");
+    return readPublishers(store, now);
+  });
+}
+
+/**
+ * The stored months for `/usage` (typedstandards#188, phase T2), and the first
+ * counted day, or `null` when the read fails.
+ */
+export async function lookupStoredUsage(): Promise<{ stored: StoredMonth[]; firstDay: string | null } | null> {
+  return timedRead("stored months", async () => {
+    const store = await sitePublisherStore();
+    if (!store) throw new Error("no store");
+    const [stored, firstDay] = await Promise.all([store.storedMonths(), store.firstDay()]);
+    return { stored, firstDay };
+  });
 }
 
 /**
