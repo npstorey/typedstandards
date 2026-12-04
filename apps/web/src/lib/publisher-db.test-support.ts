@@ -104,13 +104,24 @@ export function memoryDb(sql: Statements, lookups: LookupRow[] = []) {
             governance: h.governance,
           }));
       case sql.HOST_COUNTS_SQL: {
+        // As Postgres answers it: one row per (host, listed) group. Where the statement
+        // does not de-duplicate the pairs it is given, each repeat of a pair joins the
+        // same lookup rows again, and the group's sums grow by that many times.
         const [names, listed, from] = params as [string[], string[], string];
-        return names.map((host, i) => {
-          const rows = lookups.filter(([day, h]) => h === host && day >= listed[i]);
-          const since = rows.reduce((n, [, , l]) => n + l, 0);
-          const start = listed[i] > from ? listed[i] : from;
-          const last30 = rows.filter(([day]) => day >= start).reduce((n, [, , l]) => n + l, 0);
-          return { host, listed_day: listed[i], last_30: String(last30), since_listed: String(since) };
+        const distinct = /SELECT DISTINCT/.test(text);
+        const groups = new Map<string, { host: string; listed: string; times: number }>();
+        names.forEach((host, i) => {
+          const key = `${host} ${listed[i]}`;
+          const g = groups.get(key) ?? { host, listed: listed[i], times: 0 };
+          g.times = distinct ? 1 : g.times + 1;
+          groups.set(key, g);
+        });
+        return [...groups.values()].map(({ host, listed: day0, times }) => {
+          const rows = lookups.filter(([day, h]) => h === host && day >= day0);
+          const since = rows.reduce((n, [, , l]) => n + l, 0) * times;
+          const start = day0 > from ? day0 : from;
+          const last30 = rows.filter(([day]) => day >= start).reduce((n, [, , l]) => n + l, 0) * times;
+          return { host, listed_day: day0, last_30: String(last30), since_listed: String(since) };
         });
       }
       case sql.STORED_MONTHS_SQL:

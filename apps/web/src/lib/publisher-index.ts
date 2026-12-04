@@ -89,13 +89,14 @@ export const LISTED_SQL =
 /**
  * The per-host reader: for each (host, listed day) given, its lookups from the
  * listed day on, and from the later of the listed day and `$3` on. It reads only
- * the hosts it is given; a host with no lookups reads 0.
+ * the hosts it is given; a host with no lookups reads 0. Each (host, listed day)
+ * pair is read once, however many origins on that hostname give it.
  */
 export const HOST_COUNTS_SQL =
   "SELECT h.host, to_char(h.listed, 'YYYY-MM-DD') AS listed_day, " +
   'coalesce(sum(c.lookups) FILTER (WHERE c.day >= greatest(h.listed, $3::date)), 0)::text AS last_30, ' +
   'coalesce(sum(c.lookups), 0)::text AS since_listed ' +
-  'FROM unnest($1::text[], $2::date[]) AS h(host, listed) ' +
+  'FROM (SELECT DISTINCT u.host, u.listed FROM unnest($1::text[], $2::date[]) AS u(host, listed)) AS h ' +
   'LEFT JOIN lookup_counts c ON c.host = h.host AND c.day >= h.listed ' +
   'GROUP BY h.host, h.listed';
 

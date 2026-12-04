@@ -477,6 +477,23 @@ test('I4: the two spellings read two counts', async () => {
   );
 });
 
+test('I4: each origin on one hostname shows the hostname\'s count once', async () => {
+  const db = memoryDb(await statements());
+  const plain = 'https://records.example.org';
+  const ported = 'https://records.example.org:8443';
+  const files = {
+    ...hostFiles(plain, declaration({ origin: plain, key: KEY, payload: { displayName: 'Plain' } }).view, REGISTRY),
+    ...hostFiles(ported, declaration({ origin: ported, key: KEY, payload: { displayName: 'Ported' } }).view, REGISTRY),
+  };
+  await run(db, [plain, ported], files, '2026-12-10');
+  db.lookups.push(['2026-12-10', 'records.example.org', 7], ['2026-12-11', 'records.example.org', 5]);
+  const p = await page(db, '2026-12-11');
+  assert.deepEqual(
+    p.publishers.map((x: any) => [x.origin, x.counts]),
+    [[plain, { last30: 12, sinceListed: 12 }], [ported, { last30: 12, sinceListed: 12 }]],
+  );
+});
+
 test('I4 and ORCH point 4: listed, withdrawn, listed again by a new declaration; only the last listing\'s lookups are published, and each withdrawn declaration stays withdrawn', async () => {
   const db = memoryDb(await statements());
   const host = 'records.example.org';
