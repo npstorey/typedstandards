@@ -271,6 +271,32 @@ test('I10: without the count, /publishers carries the every-build statements and
   }
 });
 
+// --- I4: the reader's text, pinned ------------------------------------------------------
+
+test('I4: the per-host reader and the storing statement, pinned by their text', async () => {
+  const { HOST_COUNTS_SQL } = await index();
+  const { STORE_MONTH_SQL } = (await import(CHECK_MODULE)) as Mod;
+  assert.equal(
+    HOST_COUNTS_SQL,
+    "SELECT h.host, to_char(h.listed, 'YYYY-MM-DD') AS listed_day, " +
+      'coalesce(sum(c.lookups) FILTER (WHERE c.day >= greatest(h.listed, $3::date)), 0)::text AS last_30, ' +
+      'coalesce(sum(c.lookups), 0)::text AS since_listed ' +
+      'FROM (SELECT DISTINCT u.host, u.listed FROM unnest($1::text[], $2::date[]) AS u(host, listed)) AS h ' +
+      'LEFT JOIN lookup_counts c ON c.host = h.host AND c.day >= h.listed ' +
+      'GROUP BY h.host, h.listed',
+  );
+  assert.equal(
+    STORE_MONTH_SQL,
+    'WITH kept AS (INSERT INTO usage_months (month, lookups, shown) ' +
+      'SELECT $1::text, coalesce(sum(c.lookups), 0), count(DISTINCT c.host) FILTER (WHERE l.host IS NULL) >= $4::integer ' +
+      'FROM lookup_counts c LEFT JOIN publisher_listed_days l ON l.day = c.day AND l.host = c.host ' +
+      'WHERE c.day >= $2::date AND c.day < $3::date ON CONFLICT (month) DO NOTHING RETURNING month) ' +
+      'DELETE FROM publisher_listed_days WHERE day >= $2::date AND day < $3::date',
+  );
+  // The reader names a host only through the hosts it is given.
+  assert.doesNotMatch(HOST_COUNTS_SQL.replace(/\bh\.host\b|\bu\.host\b|\bc\.host\b|AS u\(host, listed\)/g, ''), /\bhost\b/);
+});
+
 // --- I14: the rule of three, from the store -------------------------------------------
 
 const MONTH = (y: number, m: number, d = 1) => Date.UTC(y, m - 1, d, 4, 17);
