@@ -135,10 +135,13 @@ function hostWritten(text: string): string {
 
 /** The file entry's own rule: its origin, or the refusal. */
 export function entryRule(entry: unknown): { origin: string } | { refusal: Refusal } {
+  // An entry in origin form is an origin, whatever its name's labels look like.
+  if (typeof entry === 'string' && isOriginForm(entry)) return { origin: entry };
   const written = typeof entry === 'string' ? entry : JSON.stringify(entry) ?? String(entry);
-  if (DAY_IN_ENTRY.test(written)) return { refusal: refuse('refuse-entry-has-day', { host: hostWritten(written) }) };
-  if (typeof entry !== 'string' || !isOriginForm(entry)) return { refusal: refuse('refuse-entry-not-origin', { entry: written }) };
-  return { origin: entry };
+  // A day outside the origin's name is a day the entry carries.
+  const outsideNames = written.replace(/https?:\/\/[^/\s"?#:]+/gi, '');
+  if (DAY_IN_ENTRY.test(outsideNames)) return { refusal: refuse('refuse-entry-has-day', { host: hostWritten(written) }) };
+  return { refusal: refuse('refuse-entry-not-origin', { entry: written }) };
 }
 
 /** The listed shared domain a hostname is, or ends in `.` and; `null` when none. */

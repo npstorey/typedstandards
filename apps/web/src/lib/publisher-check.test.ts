@@ -119,6 +119,18 @@ test('I2: the entry rule refuses each form buildHostNode refuses, and a day by i
   }
 });
 
+test('I2: a valid origin is never read as carrying a day; an entry that carries a day outside its origin is', async () => {
+  const dated = 'https://2026-12-04.example.org';
+  const r = await outcomeOf(dated, {});
+  assert.equal(r.origin, dated, 'the origin passes the entry rule');
+  assert.equal(r.outcome.refusal.id, 'refuse-not-fetched', 'and is checked');
+  for (const entry of [`${dated} 2026-12-04`, { origin: dated, listed: '2026-11-01' }]) {
+    const refused = await outcomeOf(entry, {});
+    assert.deepEqual(refused.outcome.refusal, { id: 'refuse-entry-has-day', text: ruled('refuse-entry-has-day', { host: '2026-12-04.example.org' }) });
+    assert.deepEqual(refused.asked, []);
+  }
+});
+
 test('I2: rule 1 refuses a name that is not public, and a shared website, before any fetch', async () => {
   for (const [origin, host] of [
     ['https://localhost', 'localhost'],
