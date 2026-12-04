@@ -60,6 +60,8 @@ import {
  * `refuse-non-public` is the seat's edit (7319153162, item 2).
  * `refuse-registry-not-fetched` is not in the words file: the seat proposed it
  * (anchor comment 7395941479), and the owner ruled it on 2026-12-04 (7396323419).
+ * `refuse-registry-not-named` is not in the words file either: the seat's
+ * 7397224603, pending the owner's word (OA-1495).
  */
 export const REFUSALS = {
   'refuse-signature':
@@ -88,6 +90,8 @@ export const REFUSALS = {
     'The entry {entry} is not an https origin. Write https:// and the domain name in lower case, with no path and no / at the end, as in https://<your-host>. Write an internationalized name in its ASCII form. Add a port only if it is not 443.',
   'refuse-registry-not-fetched':
     'No key registry could be fetched from {registry-address}. Serve your key registry at that address, then run the check again.',
+  'refuse-registry-not-named':
+    'The declaration file names no key registry. Build your declaration file again naming the key registry on {declared-origin}, and serve that file.',
 } as const;
 
 export type RefusalId = keyof typeof REFUSALS;
@@ -367,7 +371,7 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
   // Rule 3: the registry the declaration names, on its own origin, over https.
   const registryUrl = parsed.trustRegistryUrl;
   if (typeof registryUrl !== 'string' || registryUrl === '') {
-    return { kind: 'failed', refusal: refuse('refuse-key-inactive') };
+    return { kind: 'failed', refusal: refuse('refuse-registry-not-named', { 'declared-origin': origin }) };
   }
   let registryOrigin: string;
   try {

@@ -203,6 +203,16 @@ test('I2: rule 3 — the registry on another origin, not fetched, a signature th
     const r = await outcomeOf(ORIGIN, hostFiles(ORIGIN, d.view, reg));
     assert.deepEqual(r.outcome, { kind: 'failed', refusal: { id: 'refuse-key-inactive', text: ruled('refuse-key-inactive') } });
   }
+  // A declaration file that names no key registry (the seat's 7397224603; pending the owner's word, OA-1495).
+  const unnamed = { ...d.view };
+  delete unnamed.trustRegistryUrl;
+  const noUrl = await outcomeOf(ORIGIN, hostFiles(ORIGIN, unnamed, REGISTRY));
+  assert.deepEqual(noUrl.outcome, {
+    kind: 'failed',
+    refusal: { id: 'refuse-registry-not-named', text: ruled('refuse-registry-not-named', { 'declared-origin': ORIGIN }) },
+  });
+  assert.deepEqual(noUrl.asked, [`${ORIGIN}/.well-known/typed-host.json`], 'no registry is fetched');
+  assert.equal(T2_WORDS['refuse-registry-not-named'].pending, "the seat's 7397224603, pending the owner's word (OA-1495)");
   // A registry carried in the file is not read.
   const carried = { ...d.view, trustRegistry: REGISTRY };
   assert.equal((await outcomeOf(ORIGIN, hostFiles(ORIGIN, carried, registry([{ key: KEY, status: 'revoked' }])))).outcome.refusal.id, 'refuse-key-inactive');
@@ -240,16 +250,21 @@ test('I2: the pull request\'s check prints the same statements for the same fixt
   const good = declaration({ origin: ORIGIN, key: KEY });
   const decoyOrigin = 'https://decoy.example.org';
   const decoy = declaration({ origin: decoyOrigin, key: KEY, payload: { listIn: ['https://index.example.net'] } });
+  const noRegistryOrigin = 'https://no-registry.example.net';
+  const noRegistry = declaration({ origin: noRegistryOrigin, key: KEY, registryUrl: null });
+  assert.equal('trustRegistryUrl' in noRegistry.view, false);
   const files = {
     ...hostFiles(ORIGIN, good.view, REGISTRY),
     ...hostFiles(decoyOrigin, decoy.view, REGISTRY),
+    [`${noRegistryOrigin}/.well-known/typed-host.json`]: noRegistry.view,
   };
-  const head = [ORIGIN, decoyOrigin, 'https://example-account.github.io', 'https://missing.example.org', 'https://records.example.net/', 'https://already.example.org'];
+  const head = [ORIGIN, decoyOrigin, noRegistryOrigin, 'https://example-account.github.io', 'https://missing.example.org', 'https://records.example.net/', 'https://already.example.org'];
   const base = ['https://already.example.org'];
   const served = servedBy(files);
   const { summary, code } = await runPullRequestCheck(JSON.stringify(base), JSON.stringify(head), served.fetchText);
   const expected = [
     { id: 'refuse-index-not-named', text: ruled('refuse-index-not-named', { 'index-name': 'https://typedstandards.org' }) },
+    { id: 'refuse-registry-not-named', text: ruled('refuse-registry-not-named', { 'declared-origin': noRegistryOrigin }) },
     { id: 'refuse-shared-website', text: ruled('refuse-shared-website', { host: 'example-account.github.io', 'shared-suffix': 'github.io' }) },
     { id: 'refuse-not-fetched', text: ruled('refuse-not-fetched', { 'declaration-address': 'https://missing.example.org/.well-known/typed-host.json' }) },
     { id: 'refuse-entry-not-origin', text: ruled('refuse-entry-not-origin', { entry: 'https://records.example.net/' }) },
@@ -258,6 +273,12 @@ test('I2: the pull request\'s check prints the same statements for the same fixt
   assert.equal(code, 1);
   // Each statement reads as ruled once the summary's markdown is rendered: its placeholder is escaped, not markup.
   assert.match(summary, /as in https:\/\/&lt;your-host&gt;\. Write an internationalized name/);
+  assert.ok(
+    summary.includes(
+      '`refuse-registry-not-named`\n\nThe declaration file names no key registry. Build your declaration file again naming the key registry on https://no-registry.example.net, and serve that file.\n',
+    ),
+    'the summary prints the new refusal with its origin filled',
+  );
   assert.equal(
     summary.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'),
     expected.map((e) => `\`${e.id}\`\n\n${e.text}\n`).join('\n'),

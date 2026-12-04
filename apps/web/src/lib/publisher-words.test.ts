@@ -132,14 +132,19 @@ function varsWith(extra: Record<string, string> = {}): Record<string, string> {
 
 // --- The words map --------------------------------------------------------------------
 
-test('I9: the words map holds the 115 ids, the two edits among them, the 116th ruled id, and none of the ten unshipped', () => {
+test('I9: the words map holds the 115 ids, the two edits among them, the 116th ruled id, the 117th pending, and none of the ten unshipped', () => {
   const all = Object.keys(T2_WORDS);
-  assert.equal(all.length, 116);
+  assert.equal(all.length, 117);
   assert.deepEqual(all.filter((id) => T2_WORDS[id].edit), ['template-check-host', 'refuse-non-public']);
   assert.deepEqual(all.filter((id) => T2_WORDS[id].ruledOutside), ['refuse-registry-not-fetched']);
+  assert.deepEqual(all.filter((id) => T2_WORDS[id].pending), ['refuse-registry-not-named']);
   assert.equal(
     T2_WORDS['refuse-registry-not-fetched'].text,
     'No key registry could be fetched from {registry-address}. Serve your key registry at that address, then run the check again.',
+  );
+  assert.equal(
+    T2_WORDS['refuse-registry-not-named'].text,
+    'The declaration file names no key registry. Build your declaration file again naming the key registry on {declared-origin}, and serve that file.',
   );
   for (const id of [
     'template-check-understand-origin', 'usage-listed-link', 'publishers-failed-explained-shown', 'declare-failed-check-shown', 'publishers-failed-leaves',
