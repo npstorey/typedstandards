@@ -156,6 +156,12 @@ test('I2: rule 2 — nothing served, or a declaration naming another origin', as
     const nf = await outcomeOf(ORIGIN, { [`${ORIGIN}/.well-known/typed-host.json`]: body });
     assert.equal(nf.outcome.refusal.id, 'refuse-not-fetched');
   }
+  // A package without a string hostIdentifier is not a declaration file.
+  const signed = declaration({ origin: ORIGIN, key: KEY }).view;
+  const noIdentity = { ...signed, package: { ...(signed.package as Record<string, unknown>), hostIdentifier: undefined } };
+  const noId = await outcomeOf(ORIGIN, hostFiles(ORIGIN, JSON.parse(JSON.stringify(noIdentity)), REGISTRY));
+  assert.deepEqual(noId.outcome, r.outcome, 'refuse-not-fetched, as when nothing is served');
+  assert.deepEqual(noId.asked, [`${ORIGIN}/.well-known/typed-host.json`]);
   const other = declaration({ origin: 'https://other.example.net', key: KEY, registryUrl: `${ORIGIN}/.well-known/typed-publisher.json` });
   const m = await outcomeOf(ORIGIN, hostFiles(ORIGIN, other.view, REGISTRY));
   assert.deepEqual(m.outcome.refusal, {

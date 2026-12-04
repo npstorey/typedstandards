@@ -358,7 +358,8 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
     if (err instanceof Error && err.name === 'RepeatedMemberNameError') return { kind: 'failed', refusal: refuse('refuse-signature') };
     return notFetched;
   }
-  if (!isObject(parsed) || !isObject(parsed.package)) return notFetched;
+  // A declaration file carries its package inline, and the package names its origin.
+  if (!isObject(parsed) || !isObject(parsed.package) || typeof parsed.package.hostIdentifier !== 'string') return notFetched;
   const commitment = parsed as unknown as Commitment;
   const pkg = parsed.package;
 
