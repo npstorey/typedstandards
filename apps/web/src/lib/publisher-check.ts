@@ -31,9 +31,12 @@
  * WHAT IS FETCHED. For each origin, two addresses on that origin: the
  * declaration file, and the key registry it names. Nothing else: verify-core gets
  * a fetcher that sends no request. Each fetch is a GET over https that follows no
- * redirect, connects only to a public address (the address checked is the one
- * the connection uses), and is bounded by `FETCH_TIMEOUT_MS` and
- * `FETCH_MAX_BYTES`.
+ * redirect, connects only to a public address however the address is written (a
+ * name is resolved by the connection's own resolver, which checks every address
+ * it returns, so the address checked is the one the connection uses; a host
+ * written as an address is checked as written), and is bounded by
+ * `FETCH_TIMEOUT_MS` and `FETCH_MAX_BYTES`. This holds for every caller of
+ * `fetchPublic`, rule 1 or not.
  */
 
 import https from 'node:https';
@@ -260,6 +263,11 @@ export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<s
     return Promise.resolve(null);
   }
   if (url.protocol !== 'https:' || url.username || url.password) return Promise.resolve(null);
+  // A host written as an address is checked as written: the connection uses it
+  // without a resolver.
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const kind = net.isIP(hostname);
+  if (kind !== 0 && !(opts.isPublic ?? isPublicAddress)(hostname, kind)) return Promise.resolve(null);
   const maxBytes = opts.maxBytes ?? FETCH_MAX_BYTES;
   return new Promise((resolve) => {
     let settled = false;
@@ -272,7 +280,7 @@ export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<s
     const req = https.request(
       {
         protocol: 'https:',
-        hostname: url.hostname.replace(/^\[|\]$/g, ''),
+        hostname,
         port: url.port || 443,
         path: `${url.pathname}${url.search}`,
         method: 'GET',

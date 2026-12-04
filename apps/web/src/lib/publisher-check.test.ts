@@ -386,6 +386,24 @@ test('item 14: a fixture name that resolves to a non-public address is refused, 
   }
 });
 
+test('item 14: the fetch connects only to a public address, however the address is written', async () => {
+  const { fetchPublic } = await check();
+  const server = await tlsServer({ '/ok.json': (res) => res.writeHead(200).end('{}') });
+  try {
+    const resolved: string[] = [];
+    const resolve = async (h: string) => (resolved.push(h), [{ address: '127.0.0.1', family: 4 }]);
+    for (const address of [`https://127.0.0.1:${server.port}/ok.json`, `https://[::1]:${server.port}/ok.json`]) {
+      assert.equal(await fetchPublic(address, { resolve, ca: server.cert }), null, address);
+    }
+    assert.equal(server.connections(), 0, 'nothing connected');
+    // Seen working: allowed by the test, the same written address is connected to.
+    await fetchPublic(`https://127.0.0.1:${server.port}/ok.json`, { resolve, isPublic: () => true, ca: server.cert });
+    assert.equal(server.connections(), 1);
+  } finally {
+    await server.close();
+  }
+});
+
 test('item 14 and rule 2: the fetch follows no redirect, and is bounded in size and time', async () => {
   const { fetchPublic, FETCH_TIMEOUT_MS, FETCH_MAX_BYTES } = await check();
   assert.equal(FETCH_TIMEOUT_MS, 10_000);
