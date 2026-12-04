@@ -340,6 +340,9 @@ test('I11: the pull-request template carries, in order, every statement that nam
   const expected = [
     'template-lead',
     ...onTemplate.filter((id) => id.startsWith('declare-public-')),
+    // The one id the template carries beyond those whose `alsoOn` names it: the heading
+    // template-390.png draws (the seat's 7397224603; the words file's alsoOn leaves it out).
+    'declare-withdraw-heading',
     ...onTemplate.filter((id) => id.startsWith('declare-withdraw-')),
     'template-steps-pointer',
     'template-check-understand-commit',
@@ -357,6 +360,7 @@ test('I11: the pull-request template carries, in order, every statement that nam
   // Markdown syntax and checkbox markers only, around the statements.
   assert.equal((md.match(/^- \[ \] /gm) ?? []).length, 4);
   assert.match(md, /^### What declaring makes public$/m);
+  assert.match(md, /^### Withdrawing$/m, 'at the level of the template\'s other heading');
 });
 
 // --- The check's output -----------------------------------------------------------------

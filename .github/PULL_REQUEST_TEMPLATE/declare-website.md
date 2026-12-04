@@ -12,6 +12,8 @@ Declaring gives your records nothing in the verifier, which does not read the in
 
 You can withdraw at any time; Withdrawing, below, gives the steps. Withdrawing takes your listing and your published count off the Publishers page and the machine-readable file. It does not take your origin out of the repository's history, and it does not remove the pull request or copies others made.
 
+### Withdrawing
+
 At the next daily check, your website leaves the Publishers page and the machine-readable file, and your published count leaves with them. A withdrawn website stays off the list even when it cannot be reached.
 
 Your origin stays in the repository's file until a pull request removes it, and in its history after that. typedstandards.org cannot remove copies others made of the Publishers page, the machine-readable file or the repository. Those copies may still hold your name and count.
