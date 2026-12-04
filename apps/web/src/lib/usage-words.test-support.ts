@@ -71,9 +71,10 @@ export const WORDS: Record<string, Word> = {
     text: 'No month has ended since this site began counting.',
     conditions: { count: 'on', analytics: 'any', dashboard: 'any', state: 'no finished month has a counted lookup' },
   },
-  'usage-withheld': {
-    text: "A month's total is published only if at least three websites were looked up that month. That way no total is the count of just one or two websites.",
+  'usage-withheld-listed': {
+    text: "A month's total is published only if at least three websites were looked up on days when they were not on the Publishers page. The rule makes it harder to work out, from the totals and the listed counts, how often one or two unlisted websites were looked up.",
     conditions: { count: 'on', analytics: 'any', dashboard: 'any' },
+    links: [{ text: 'the Publishers page', href: '/publishers' }],
   },
   'usage-count-off': {
     text: 'This copy of the site does not count lookups, so it has no totals to show.',
@@ -127,11 +128,12 @@ export const WORDS: Record<string, Word> = {
     conditions: { count: 'any', analytics: 'on', dashboard: 'set' },
     links: [{ text: 'The privacy page', href: '/privacy#analytics' }],
   },
-  'lookups-monthly': {
-    text: "This site counts the website of each record you verify from a link you open, and the day. The count keeps no network address, no cookie, no identifier, and never the record. This site publishes only totals across all websites, for finished months, on the Usage page. To verify without being counted, drop in a saved bundle, or verify offline with the command-line tool. When any verifier fetches a record, that record's own server sees the fetch. Only verifying a saved bundle offline avoids that.",
+  'lookups-listed': {
+    text: "This site counts the website of each record you verify from a link you open, and the day. The count keeps no network address, no cookie, no identifier, and never the record. This site publishes totals across all websites, for finished months, on the Usage page. It publishes a website's own count only while that website is listed on the Publishers page, from the day it was listed. It publishes no other website's count. To verify without being counted, drop in a saved bundle, or verify offline with the command-line tool. When any verifier fetches a record, that record's own server sees the fetch. Only verifying a saved bundle offline avoids that.",
     conditions: { count: 'on', analytics: 'any', dashboard: 'any' },
     links: [
       { text: 'the Usage page', href: '/usage' },
+      { text: 'the Publishers page', href: '/publishers' },
       { text: 'command-line tool', href: '{cli-url}', external: true },
     ],
   },

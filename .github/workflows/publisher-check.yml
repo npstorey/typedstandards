@@ -1,0 +1,49 @@
+# The publisher index's check on a pull request (typedstandards#188, phase T2 of
+# TS-INDEX): it runs when a pull request changes the declared-hosts file, checks
+# each entry the pull request adds, and prints each refusal in the job's summary.
+# It runs again on each push to the pull request, and when a maintainer re-runs it.
+#
+# Charter, as ci.yml's: credential-free — this workflow reads no secrets, and uses
+# no third-party actions beyond actions/checkout and actions/setup-node. It is not
+# a required check.
+
+name: Publisher index check
+
+on:
+  pull_request:
+    paths:
+      - apps/web/declared-hosts.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publisher-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (--ignore-scripts, as ci.yml)
+        run: npm ci --ignore-scripts
+
+      - name: Build verify-core (the check reads its built dist)
+        run: npm run build:verify-core
+
+      - name: The base's declared-hosts file
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git show "${BASE_SHA}:apps/web/declared-hosts.json" > "$RUNNER_TEMP/declared-hosts.base.json" || rm -f "$RUNNER_TEMP/declared-hosts.base.json"
+
+      - name: Check the entries this pull request adds
+        run: node --experimental-strip-types apps/web/src/lib/publisher-check-pr.ts "$RUNNER_TEMP/declared-hosts.base.json" apps/web/declared-hosts.json
