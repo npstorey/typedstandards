@@ -243,6 +243,11 @@ test('I7: the file carries the page\'s list, a version, the shared-domain list a
   assert.match(route, /export function OPTIONS\(\)/);
   assert.match(route, /"access-control-max-age": "86400"/);
   assert.match(route, /JSON\.stringify\(body, null, 2\) \+ "\\n"/);
+  // Cached as the directory's file is: five minutes at the CDN.
+  const directory = source('app/.well-known/typed-host-directory.json/route.ts');
+  const cache = /"cache-control": "([^"]+)"/.exec(directory)?.[1];
+  assert.equal(cache, 'public, max-age=300, s-maxage=300, stale-while-revalidate=86400');
+  assert.ok(route.includes(`"cache-control": "${cache}"`), 'the file\'s cache-control is the directory\'s');
 });
 
 test('I10: without the count, /publishers carries the every-build statements and publishers-no-database, and no column, count word, digit or host', async () => {

@@ -8,8 +8,8 @@ import { indexFile } from "@/lib/publisher-index";
 //
 // - CORS-open, and answering OPTIONS, as the host directory's file does. A route
 //   that answers OPTIONS is rendered on request (Next's `hasNonStaticMethods`), as
-//   the directory's is, so the file is cached by its `cache-control`: at most an
-//   hour at the CDN, then served stale while it is read again.
+//   the directory's is, so the file is cached by its `cache-control`, the
+//   directory's: five minutes at the CDN, then served stale while it is read again.
 // - A failed read answers 503 and is not cached.
 
 const CORS_HEADERS = {
@@ -31,7 +31,7 @@ export async function GET() {
   return new Response(JSON.stringify(body, null, 2) + "\n", {
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "cache-control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+      "cache-control": "public, max-age=300, s-maxage=300, stale-while-revalidate=86400",
       ...CORS_HEADERS,
     },
   });
