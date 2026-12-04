@@ -203,7 +203,7 @@ test('I2: rule 3 — the registry on another origin, not fetched, a signature th
     const r = await outcomeOf(ORIGIN, hostFiles(ORIGIN, d.view, reg));
     assert.deepEqual(r.outcome, { kind: 'failed', refusal: { id: 'refuse-key-inactive', text: ruled('refuse-key-inactive') } });
   }
-  // A declaration file that names no key registry (the seat's 7397224603; pending the owner's word, OA-1495).
+  // A declaration file that names no key registry (ruled by the owner on 2026-12-04; the seat's 7397615461).
   const unnamed = { ...d.view };
   delete unnamed.trustRegistryUrl;
   const noUrl = await outcomeOf(ORIGIN, hostFiles(ORIGIN, unnamed, REGISTRY));
@@ -212,7 +212,8 @@ test('I2: rule 3 — the registry on another origin, not fetched, a signature th
     refusal: { id: 'refuse-registry-not-named', text: ruled('refuse-registry-not-named', { 'declared-origin': ORIGIN }) },
   });
   assert.deepEqual(noUrl.asked, [`${ORIGIN}/.well-known/typed-host.json`], 'no registry is fetched');
-  assert.equal(T2_WORDS['refuse-registry-not-named'].pending, "the seat's 7397224603, pending the owner's word (OA-1495)");
+  assert.match(String(T2_WORDS['refuse-registry-not-named'].ruledOutside), /ruled by the owner on 2026-12-04 \(the seat's 7397615461\)/);
+  assert.equal(T2_WORDS['refuse-registry-not-named'].pending, undefined);
   // A registry carried in the file is not read.
   const carried = { ...d.view, trustRegistry: REGISTRY };
   assert.equal((await outcomeOf(ORIGIN, hostFiles(ORIGIN, carried, registry([{ key: KEY, status: 'revoked' }])))).outcome.refusal.id, 'refuse-key-inactive');

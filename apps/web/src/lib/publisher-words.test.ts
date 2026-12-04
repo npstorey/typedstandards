@@ -132,12 +132,12 @@ function varsWith(extra: Record<string, string> = {}): Record<string, string> {
 
 // --- The words map --------------------------------------------------------------------
 
-test('I9: the words map holds the 115 ids, the two edits among them, the 116th ruled id, the 117th pending, and none of the ten unshipped', () => {
+test('I9: the words map holds the 115 ids, the two edits among them, the 116th and 117th ruled ids, and none of the ten unshipped', () => {
   const all = Object.keys(T2_WORDS);
   assert.equal(all.length, 117);
   assert.deepEqual(all.filter((id) => T2_WORDS[id].edit), ['template-check-host', 'refuse-non-public']);
-  assert.deepEqual(all.filter((id) => T2_WORDS[id].ruledOutside), ['refuse-registry-not-fetched']);
-  assert.deepEqual(all.filter((id) => T2_WORDS[id].pending), ['refuse-registry-not-named']);
+  assert.deepEqual(all.filter((id) => T2_WORDS[id].ruledOutside), ['refuse-registry-not-fetched', 'refuse-registry-not-named']);
+  assert.deepEqual(all.filter((id) => T2_WORDS[id].pending), []);
   assert.equal(
     T2_WORDS['refuse-registry-not-fetched'].text,
     'No key registry could be fetched from {registry-address}. Serve your key registry at that address, then run the check again.',

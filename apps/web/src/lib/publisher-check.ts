@@ -60,8 +60,8 @@ import {
  * `refuse-non-public` is the seat's edit (7319153162, item 2).
  * `refuse-registry-not-fetched` is not in the words file: the seat proposed it
  * (anchor comment 7395941479), and the owner ruled it on 2026-12-04 (7396323419).
- * `refuse-registry-not-named` is not in the words file either: the seat's
- * 7397224603, pending the owner's word (OA-1495).
+ * `refuse-registry-not-named` is not in the words file either: the seat proposed
+ * it (7397224603), and the owner ruled it on 2026-12-04 (7397615461).
  */
 export const REFUSALS = {
   'refuse-signature':
