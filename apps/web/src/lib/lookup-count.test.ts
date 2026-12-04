@@ -312,11 +312,11 @@ test('the count is on only where its database is set, and the address is never w
 
 const S161_1 =
   'Typed Standards — signed records you can verify yourself. Verification runs in your browser; nothing is uploaded. ' +
-  'This site counts records you verify from links you open, by website and day; see the privacy page.';
+  'This site counts records you verify from links you open, by website and day. A website\'s own count is published on the Publishers page only while that website is listed there; see the privacy page.';
 const TODAY_FOOTER = 'Typed Standards — signed records you can verify yourself. Verification runs in your browser; nothing is uploaded.';
 const S162_1 =
   'This site counts, each day, the website of a record you verify from a link you open, never the record. ' +
-  'Dropping in a saved bundle, or verifying offline, is not counted.';
+  'A website\'s own count is published on the Publishers page only while that website is listed there. Dropping in a saved bundle, or verifying offline, is not counted.';
 
 function text(html: string): string {
   return html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim();
@@ -335,7 +335,7 @@ test('the verify page and the record page: S162[1] after the intro, only with th
   const LookupCountLine = await component('@/components/LookupCountLine', 'LookupCountLine');
   const html = markup(createElement(LookupCountLine, {}));
   assert.equal(text(html), S162_1);
-  assert.match(html, /^<p data-statement="lookup-count"/);
+  assert.match(html, /^<p data-statement="lookup-count-listed"/);
   assert.match(html, /<a href="\/privacy#lookups"[^>]*>This site counts<\/a>/);
   for (const page of ['app/verify/page.tsx', 'app/verify/[...target]/page.tsx']) {
     assert.match(source(page), /\{SITE_LOOKUP_COUNT && <LookupCountLine \/>\}/, page);
@@ -344,7 +344,7 @@ test('the verify page and the record page: S162[1] after the intro, only with th
 
 const TOTALS = { firstDay: '2026-11-27', lastDay: '2026-12-02', lookups: 1234 };
 
-test('/privacy with the count: S160[1], S163[1] totals-only (W7) under W9, and the totals (W8)', () => {
+test('/privacy with the count: S160[1], S163[1] under W9, lookups-listed (W0-18) and the definition of a lookup', () => {
   const html = markup(createElement(PrivacyStatement, { analytics: null, lookupCount: { totals: TOTALS } }));
   const statement = (id: string) => {
     const at = html.indexOf(`data-statement="${id}"`);
@@ -362,10 +362,11 @@ test('/privacy with the count: S160[1], S163[1] totals-only (W7) under W9, and t
   assert.ok(html.indexOf('data-statement="verify-count"') > html.indexOf('data-statement="verify-links"'), 'after verify-links');
   assert.match(html, /<section id="lookups" class="mt-10"><h2[^>]*>What this site&#x27;s own code counts<\/h2>/);
   assert.equal(
-    statement('lookups-monthly'),
+    statement('lookups-listed'),
     'This site counts the website of each record you verify from a link you open, and the day. ' +
       'The count keeps no network address, no cookie, no identifier, and never the record. ' +
-      'This site publishes only totals across all websites, for finished months, on the Usage page. ' +
+      'This site publishes totals across all websites, for finished months, on the Usage page. ' +
+      "It publishes a website's own count only while that website is listed on the Publishers page, from the day it was listed. It publishes no other website's count. " +
       'To verify without being counted, drop in a saved bundle, or verify offline with the command-line tool. ' +
       "When any verifier fetches a record, that record's own server sees the fetch. " +
       'Only verifying a saved bundle offline avoids that.',
@@ -374,7 +375,7 @@ test('/privacy with the count: S160[1], S163[1] totals-only (W7) under W9, and t
     statement('lookup-defined'),
     'A lookup is one opening of a link to a record, whether or not it verifies.',
   );
-  assert.doesNotMatch(html, /publisher index/, 'the index does not exist yet (#142)');
+  assert.doesNotMatch(html, /publisher index/, 'the page names the Publishers page, not the index (#188, T2)');
 });
 
 test('/privacy with the count: one day counted prints no day, only the definition of a lookup', () => {

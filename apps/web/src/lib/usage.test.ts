@@ -359,7 +359,7 @@ test('a failed read renders "unavailable" at build, and throws at a regeneration
   assert.throws(() => usageForPage(null, FEB_10, false), /months read failed/);
   assert.deepEqual(usageForPage([], FEB_10, false), { state: 'none-yet' });
   const page = source('app/usage/page.tsx');
-  assert.match(page, /usageForPage\(await lookupMonths\(\), Date\.now\(\), process\.env\.NEXT_PHASE === PHASE_PRODUCTION_BUILD\)/);
+  assert.match(page, /storedUsageForPage\(await lookupStoredUsage\(\), Date\.now\(\), process\.env\.NEXT_PHASE === PHASE_PRODUCTION_BUILD\)/);
   assert.match(page, /^export const revalidate = 3600;$/m);
 });
 
@@ -479,7 +479,7 @@ function longDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
-test('U5: /privacy with the count serves lookups-monthly, lookup-defined and privacy-last-changed as ruled, and retires two', () => {
+test('U5 and T2: /privacy with the count serves lookups-listed, lookup-defined and privacy-last-changed as ruled, and retires four', () => {
   const date = privacyModule.PRIVACY_LAST_CHANGED;
   assert.match(String(date), /^\d{4}-\d{2}-\d{2}$/, 'PRIVACY_LAST_CHANGED is a UTC day');
   assert.equal(longDay('2026-12-04'), 'December 4, 2026');
@@ -488,16 +488,16 @@ test('U5: /privacy with the count serves lookups-monthly, lookup-defined and pri
   for (const [state, analytics] of Object.entries(configs)) {
     const html = markup(createElement(PrivacyStatement, { analytics, lookupCount: { totals: null } }));
     const expected = PRIVACY_BASE[state]
-      .filter((id) => id !== 'lookups' && id !== 'lookup-totals')
-      .concat(['lookups-monthly', 'lookup-defined', 'privacy-last-changed']);
+      .filter((id) => id !== 'lookups' && id !== 'lookup-totals' && id !== 'serves')
+      .concat(['serves-files', 'lookups-listed', 'lookup-defined', 'privacy-check-keeps', 'privacy-check-retention-latest', 'privacy-last-changed']);
     assert.deepEqual(ids(html), expected.sort(), state);
-    for (const id of ['lookups-monthly', 'lookup-defined', 'privacy-last-changed']) assertServedAsRuled(html, id, vars);
+    for (const id of ['lookups-listed', 'lookup-defined', 'privacy-last-changed']) assertServedAsRuled(html, id, vars);
     // The dated line sits under the intro, before the first section.
     assert.ok(html.indexOf('data-statement="privacy-last-changed"') < html.indexOf('<section'), state);
   }
   // Without the count: none of the three, and no dated line.
   const off = markup(createElement(PrivacyStatement, { analytics: null, lookupCount: null }));
-  assert.doesNotMatch(off, /lookups-monthly|lookup-defined|privacy-last-changed|last changed/);
+  assert.doesNotMatch(off, /lookups-monthly|lookups-listed|lookup-defined|privacy-last-changed|last changed/);
 });
 
 // --- U7: the footer's "Usage" ---------------------------------------------------------
