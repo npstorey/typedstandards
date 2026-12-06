@@ -489,7 +489,9 @@ test('U5 and T2: /privacy with the count serves lookups-listed, lookup-defined a
     const html = markup(createElement(PrivacyStatement, { analytics, lookupCount: { totals: null } }));
     const expected = PRIVACY_BASE[state]
       .filter((id) => id !== 'lookups' && id !== 'lookup-totals' && id !== 'serves')
-      .concat(['serves-files', 'lookups-listed', 'lookup-defined', 'privacy-check-keeps', 'privacy-check-retention-latest', 'privacy-last-changed']);
+      .concat(['serves-files', 'lookups-listed', 'lookup-defined', 'privacy-check-keeps', 'privacy-check-retention-latest', 'privacy-last-changed'])
+      // The notice phase (ids 1a): the control's five words, inside `analytics-choice`.
+      .concat(state === 'off' ? [] : ['privacy-choice-unanswered', 'privacy-choice-allowed', 'privacy-choice-not-allowed', 'privacy-choice-allow', 'privacy-choice-dont-allow']);
     assert.deepEqual(ids(html), expected.sort(), state);
     for (const id of ['lookups-listed', 'lookup-defined', 'privacy-last-changed']) assertServedAsRuled(html, id, vars);
     // The dated line sits under the intro, before the first section.

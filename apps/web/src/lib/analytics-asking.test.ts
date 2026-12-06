@@ -1,0 +1,393 @@
+// typedstandards#188, Sprint TS-INDEX, the notice phase: the analytics box asks (K1 = B,
+// hub #335 7387848048). Nothing reaches Plausible before "Allow analytics"; "Don't allow
+// analytics" keeps that answer and stops the page in view; each answer is kept six
+// months from its own time; what the telling box kept reads as nothing kept, so each
+// such reader is asked once (N6 = A).
+//
+// WHAT IS DRIVEN. The browser script the layout renders (`ANALYTICS_CHOICE_SCRIPT`), run
+// in a `vm` page of plain objects, as `analytics-notice.test.ts` runs it, and, where a
+// test says so, the tag beside it in the same page: the loader `AnalyticsTags` renders
+// (`plausibleLoader`) and the initializer (`PLAUSIBLE_INIT`) with the vendor's start-up,
+// so the gate is the `transformRequest` the vendor's `init` receives. What is tested is
+// the bytes the browser runs.
+//
+// WHY THE IMPORT IS DYNAMIC. The script's `answer()` and the marker did not exist on the
+// base. The module is loaded through a specifier the type checker does not resolve, so
+// the red commit fails test by test, at its assertions, and type-checks.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { PLAUSIBLE_INIT, plausibleLoader } from './analytics.ts';
+
+interface Memory {
+  usable: boolean;
+  hidden: boolean;
+  off: boolean;
+}
+interface Api {
+  read(): Memory;
+  answer?(): string;
+  hide(): boolean;
+  off(): boolean;
+  on(): boolean;
+  place(): void;
+}
+interface NoticeModule {
+  ANALYTICS_CHOICE_SCRIPT: string;
+  ANALYTICS_API: string;
+  ANALYTICS_MEMORY_KEY: string;
+}
+
+const NOTICE_MODULE = './analytics-notice.ts';
+async function notice(): Promise<NoticeModule> {
+  return (await import(NOTICE_MODULE)) as NoticeModule;
+}
+
+const KEY = 'typedstandards-analytics';
+const TEST_ID = 'pa-testkeyabcdef0123456';
+const SCRIPT_SRC = `https://plausible.io/js/${TEST_ID}.js`;
+const T0 = Date.UTC(2026, 10, 27, 12, 0, 0); // 2026-11-27T12:00:00Z
+const AT_T0 = '2026-11-27T12:00:00.000Z';
+const MONTH = 30 * 24 * 3600 * 1000;
+const SIX_MONTHS_AFTER_T0 = Date.UTC(2027, 4, 27, 12, 0, 0);
+const LIVE = '2026-11-20T09:30:00.000Z'; // a week before T0
+const EXPIRED = '2026-03-01T09:30:00.000Z'; // more than six months before T0
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  getItem(key: string) {
+    return this.data.has(key) ? (this.data.get(key) as string) : null;
+  }
+  setItem(key: string, value: string) {
+    this.data.set(key, String(value));
+  }
+  removeItem(key: string) {
+    this.data.delete(key);
+  }
+}
+
+/** A storage whose probe passes but whose read throws (a browser's storage can fail so). */
+class ReadThrowsStorage extends MemoryStorage {
+  override getItem(): string | null {
+    throw new Error('read failure');
+  }
+}
+
+/** The notice's box as measured at 1,280 by 800 (analytics-notice.test.ts:410-411). */
+const BOX = { left: 24, top: 560, width: 360, height: 216, right: 384, bottom: 776 };
+
+// tracker/src/plausible.js:58-65 at 0855e286, the web script's start-up (analytics.test.ts:117).
+const VENDOR_STARTUP = 'window.plausible=(window.plausible||{});if(plausible.o){__init(plausible.o)}plausible.init=__init;';
+
+type Payload = Record<string, unknown>;
+const PAGEVIEW: Payload = { n: 'pageview', v: 1, u: 'https://typedstandards.org/badge', d: 'typedstandards.org', r: null };
+
+interface Page {
+  clock: { now: number };
+  attrs: Map<string, string>;
+  api(): Api;
+  /** Scripts the tag's loader inserted (with `tag`). */
+  inserted: { id: string; src: string }[];
+  /** Calls of the tag's loader and stop, when the tag is stubbed: the stop records `read().off` at its call. */
+  loads: number;
+  stops: boolean[];
+  /** The gate, with `tag`. */
+  transform(payload: Payload): Payload | null;
+  /** The page's own `storage` listeners, with `listen`. */
+  dispatchStorage(key: string | null): void;
+  cookieTouched: boolean;
+}
+
+/**
+ * A page: a document of plain objects, a storage, a clock; the script run in it, and with
+ * `tag` the tag after it, as the layout renders them. With `listen` the page has
+ * `addEventListener`, as a browser has; without it, as `analytics-notice.test.ts`'s page.
+ */
+async function page(opts: {
+  storage?: MemoryStorage;
+  now?: number;
+  notice?: boolean;
+  tag?: boolean;
+  listen?: boolean;
+}): Promise<Page> {
+  const { ANALYTICS_CHOICE_SCRIPT, ANALYTICS_API } = await notice();
+  const clock = { now: opts.now ?? T0 };
+  const attrs = new Map<string, string>();
+  const state = { loads: 0, stops: [] as boolean[], cookieTouched: false };
+  const inserted: { id: string; src: string }[] = [];
+  const listeners: ((e: { key: string | null }) => void)[] = [];
+  const received: { transformRequest?: (p: Payload) => Payload | null }[] = [];
+  class ClockDate extends Date {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(clock.now);
+      else super(...(args as [string]));
+    }
+    static now() {
+      return clock.now;
+    }
+  }
+  const noticeElement = opts.notice === false ? null : { getBoundingClientRect: () => BOX, contains: (el: unknown) => el === noticeElement };
+  const document = {
+    documentElement: {
+      setAttribute: (k: string, v: string) => attrs.set(k, String(v)),
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      style: { setProperty: () => undefined },
+    },
+    getElementById: (id: string) => (id === 'analytics-notice' ? noticeElement : inserted.find((s) => s.id === id) ?? null),
+    querySelectorAll: () => (noticeElement ? [noticeElement] : []),
+    createElement: () => ({ id: '', async: false, src: '' }),
+    head: { appendChild: (s: { id: string; src: string }) => inserted.push(s) },
+    get cookie(): string {
+      state.cookieTouched = true;
+      return '';
+    },
+    set cookie(_v: string) {
+      state.cookieTouched = true;
+    },
+  };
+  const sandbox: Record<string, unknown> = { document, Date: ClockDate, JSON, Math, isNaN, URL, scrollY: 0, __init: (o: never) => received.push(o) };
+  sandbox.window = sandbox;
+  if (opts.storage) sandbox.localStorage = opts.storage;
+  if (opts.listen) {
+    sandbox.addEventListener = (type: string, fn: (e: { key: string | null }) => void) => {
+      if (type === 'storage') listeners.push(fn);
+    };
+  }
+  if (!opts.tag) {
+    sandbox.__typedstandardsAnalyticsLoad = () => {
+      state.loads++;
+    };
+    sandbox.__typedstandardsAnalyticsStop = () => {
+      state.stops.push((sandbox[ANALYTICS_API] as Api).read().off);
+    };
+  }
+  const context = vm.createContext(sandbox);
+  vm.runInContext(ANALYTICS_CHOICE_SCRIPT, context);
+  if (opts.tag) {
+    for (const script of [PLAUSIBLE_INIT, plausibleLoader(TEST_ID), VENDOR_STARTUP]) vm.runInContext(script, context);
+  }
+  return {
+    clock,
+    attrs,
+    inserted,
+    get loads() {
+      return state.loads;
+    },
+    get stops() {
+      return [...state.stops];
+    },
+    get cookieTouched() {
+      return state.cookieTouched;
+    },
+    // `read()` returns an object of the script's realm; it is copied into this one so
+    // that `deepEqual`, which compares prototypes, reads only its values.
+    api: () => {
+      const api = sandbox[ANALYTICS_API] as Api;
+      return { ...api, read: () => ({ ...api.read() }) };
+    },
+    transform: (payload) => {
+      const t = received[0]?.transformRequest;
+      assert.equal(typeof t, 'function', 'the vendor received transformRequest');
+      return (t as (p: Payload) => Payload | null)(structuredClone(payload));
+    },
+    dispatchStorage: (key) => {
+      for (const fn of listeners) fn({ key });
+    },
+  };
+}
+
+function kept(storage: MemoryStorage): unknown {
+  const raw = storage.getItem(KEY);
+  return raw === null ? null : JSON.parse(raw);
+}
+
+function answerOf(p: Page): string {
+  const api = p.api();
+  assert.equal(typeof api.answer, 'function', 'the script reports the answer');
+  return (api.answer as () => string)();
+}
+
+// --- AN1: nothing before Allow --------------------------------------------------------
+
+test('AN1: before an answer the box asks, the loader inserts nothing, and the gate drops a pageview', async () => {
+  const p = await page({ storage: new MemoryStorage(), tag: true });
+  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true });
+  assert.equal(answerOf(p), 'none');
+  assert.equal(p.attrs.get('data-analytics-notice'), 'show', 'the box shows');
+  assert.equal(p.attrs.get('data-analytics-answer'), 'none');
+  assert.equal(p.attrs.get('data-analytics-state'), 'off');
+  assert.deepEqual(p.inserted, [], 'no request to plausible.io');
+  assert.equal(p.transform(PAGEVIEW), null, 'the pageview is dropped');
+});
+
+// --- AN2: Allow and Don't allow, and what the box then says ------------------------------
+
+test('AN2: Allow keeps the Allow, loads the tag at once, and the box stays on that page with its after-Allow body', async () => {
+  const storage = new MemoryStorage();
+  const p = await page({ storage, tag: true });
+  assert.equal(p.api().on(), true);
+  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: false });
+  assert.equal(answerOf(p), 'allow');
+  assert.deepEqual(p.inserted.map((s) => s.src), [SCRIPT_SRC], 'the script, once, at once');
+  assert.notEqual(p.transform(PAGEVIEW), null, 'the next pageview goes to the redaction');
+  assert.equal(p.attrs.get('data-analytics-answer'), 'allow');
+  assert.equal(p.attrs.get('data-analytics-state'), 'on');
+  assert.equal(p.attrs.get('data-analytics-notice'), 'show', 'the box stays, with its after-answer body');
+  assert.deepEqual(kept(storage), { form: 'asks', allow: AT_T0 });
+  assert.equal(p.cookieTouched, false);
+});
+
+test("AN2: Don't allow keeps the answer and stops the page in view once; nothing loads", async () => {
+  const storage = new MemoryStorage();
+  const p = await page({ storage });
+  assert.equal(p.api().off(), true);
+  assert.deepEqual(p.stops, [true], 'the stop, once, with the answer already kept');
+  assert.equal(p.loads, 0);
+  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true });
+  assert.equal(answerOf(p), 'deny');
+  assert.equal(p.attrs.get('data-analytics-answer'), 'deny');
+  assert.equal(p.attrs.get('data-analytics-notice'), 'show', 'the box stays, with its after-answer body');
+  assert.deepEqual(kept(storage), { form: 'asks', deny: AT_T0 });
+  const tagged = await page({ storage: new MemoryStorage(), tag: true });
+  tagged.api().off();
+  assert.deepEqual(tagged.inserted, []);
+  assert.equal(tagged.transform(PAGEVIEW), null);
+});
+
+test("AN2: Allow, then Don't allow on the same page: the stop runs after the answer is kept", async () => {
+  const storage = new MemoryStorage();
+  const p = await page({ storage });
+  assert.equal(p.api().on(), true);
+  assert.equal(p.loads, 1);
+  assert.deepEqual(p.stops, []);
+  assert.equal(p.api().off(), true);
+  assert.deepEqual(p.stops, [true], 'one stop, reading the Don\'t allow already kept');
+  assert.equal(answerOf(p), 'deny');
+  assert.deepEqual(kept(storage), { form: 'asks', deny: AT_T0 }, 'one answer is kept, never both');
+});
+
+test('AN2: each answer is kept six months from its own time; then it reads as no answer and the box asks again', async () => {
+  for (const action of ['on', 'off'] as const) {
+    const storage = new MemoryStorage();
+    const p = await page({ storage });
+    p.api()[action]();
+    p.clock.now = T0 + 3 * MONTH;
+    p.api().hide();
+    p.clock.now = SIX_MONTHS_AFTER_T0 - 1;
+    assert.equal(answerOf(p), action === 'on' ? 'allow' : 'deny', `${action}: a moment before six months`);
+    p.clock.now = SIX_MONTHS_AFTER_T0;
+    assert.equal(answerOf(p), 'none', `${action}: at six months`);
+    assert.deepEqual(p.api().read(), { usable: true, hidden: true, off: true }, `${action}: the hide keeps its own date`);
+    assert.deepEqual(Object.keys(kept(storage) as object), ['form', 'hidden'], `${action}: the expired answer is removed`);
+    const hideExpires = Date.UTC(2027, 7, 27, 12, 0, 0); // six months after the hide
+    const later = await page({ storage, now: hideExpires });
+    assert.equal(later.attrs.get('data-analytics-notice'), 'show', `${action}: the box asks again`);
+    assert.equal(kept(storage), null, `${action}: nothing is kept, not even the marker`);
+  }
+});
+
+// --- AN3: what the telling box kept reads as nothing kept (N6 = A) ----------------------
+
+// The telling box's values, in its `save()`'s format (analytics-notice.ts:130-131 at the base:
+// `hidden`, then `off`, each an ISO time), live and expired; the base's values not its own
+// (analytics-notice.test.ts:397); and values the asking box does not recognise.
+const NOT_KEPT: string[] = [
+  ...[LIVE, EXPIRED].flatMap((t) => [JSON.stringify({ hidden: t }), JSON.stringify({ off: t }), JSON.stringify({ hidden: t, off: t })]),
+  'not json',
+  '[]',
+  '{"off":"not a date"}',
+  '{"off":12}',
+  'null',
+  '{"form":"tells"}',
+  '{"form":"asks"}',
+  JSON.stringify({ form: 'asks', allow: LIVE, deny: LIVE }),
+  JSON.stringify({ form: 'asks', allow: 12 }),
+  JSON.stringify({ form: 'asks', deny: ['2026-11-20'] }),
+  JSON.stringify([{ form: 'asks', allow: LIVE }]),
+  '42',
+];
+
+test('AN3: each such value reads as no answer, the box asks, nothing loads, and the value is removed at that read', async () => {
+  for (const value of NOT_KEPT) {
+    const storage = new MemoryStorage();
+    storage.setItem(KEY, value);
+    const p = await page({ storage, tag: true });
+    assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true }, value);
+    assert.equal(answerOf(p), 'none', value);
+    assert.equal(p.attrs.get('data-analytics-notice'), 'show', `${value}: the box asks`);
+    assert.equal(p.attrs.get('data-analytics-answer'), 'none', `${value}: the control shows no answer`);
+    assert.deepEqual(p.inserted, [], `${value}: nothing loads`);
+    assert.equal(p.transform(PAGEVIEW), null, `${value}: nothing is sent`);
+    assert.equal(kept(storage), null, `${value}: removed`);
+  }
+});
+
+test('AN3: a storage whose read throws: read() does not throw, and reads as no answer', async () => {
+  const storage = new ReadThrowsStorage();
+  const p = await page({ storage, tag: true });
+  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true });
+  assert.equal(answerOf(p), 'none');
+  assert.deepEqual(p.inserted, []);
+  assert.equal(p.transform(PAGEVIEW), null);
+});
+
+test('AN3: asked once: after a hide or an answer in the asking box, a fresh page does not show the box', async () => {
+  for (const action of ['hide', 'on', 'off'] as const) {
+    const storage = new MemoryStorage();
+    storage.setItem(KEY, JSON.stringify({ hidden: LIVE, off: LIVE }));
+    const first = await page({ storage });
+    assert.equal(first.attrs.get('data-analytics-notice'), 'show', `${action}: the telling box's reader is asked`);
+    first.api()[action]();
+    const next = await page({ storage });
+    assert.equal(next.attrs.get('data-analytics-notice'), 'none', `${action}: asked once`);
+  }
+});
+
+test('AN3: the marker: every write carries it, and it is never kept alone', async () => {
+  const storage = new MemoryStorage();
+  const p = await page({ storage });
+  p.api().hide();
+  assert.deepEqual(kept(storage), { form: 'asks', hidden: AT_T0 });
+  p.api().on();
+  assert.deepEqual(kept(storage), { form: 'asks', hidden: AT_T0, allow: AT_T0 });
+  p.api().off();
+  assert.deepEqual(kept(storage), { form: 'asks', hidden: AT_T0, deny: AT_T0 });
+  p.clock.now = SIX_MONTHS_AFTER_T0;
+  p.api().read();
+  assert.equal(kept(storage), null, 'when nothing else is kept, the key is removed');
+});
+
+// --- AN8: the box after an answer ----------------------------------------------------------
+
+test('AN8: after an answer the box stays on that page until the hide; the next page does not show it', async () => {
+  for (const action of ['on', 'off'] as const) {
+    const storage = new MemoryStorage();
+    const p = await page({ storage });
+    p.api()[action]();
+    assert.equal(p.attrs.get('data-analytics-notice'), 'show', `${action}: stays on that page`);
+    // A navigation that opens a new page without a reload re-runs the place.
+    p.api().place();
+    assert.equal(p.attrs.get('data-analytics-notice'), 'none', `${action}: not on the next page`);
+    const fresh = await page({ storage });
+    assert.equal(fresh.attrs.get('data-analytics-notice'), 'none', `${action}: not on a fresh load`);
+    const hidden = await page({ storage: new MemoryStorage() });
+    hidden.api()[action]();
+    hidden.api().hide();
+    assert.equal(hidden.attrs.get('data-analytics-notice'), 'none', `${action}: the hide closes it`);
+  }
+});
+
+// --- AN4: the script uses no construct the loader does not use -----------------------------
+
+/** Constructs a browser that runs the loader might not run. */
+const MODERN = /=>|\blet\b|\bconst\b|\bclass\b|`|\?\.|\?\?|\.\.\./;
+
+test('AN4: the script uses no construct the loader does not use', async () => {
+  const { ANALYTICS_CHOICE_SCRIPT } = await notice();
+  assert.doesNotMatch(plausibleLoader(TEST_ID), MODERN, 'the loader itself');
+  assert.doesNotMatch(PLAUSIBLE_INIT, MODERN, 'the initializer');
+  assert.doesNotMatch(ANALYTICS_CHOICE_SCRIPT, MODERN);
+  assert.ok(!ANALYTICS_CHOICE_SCRIPT.includes('</'));
+  assert.doesNotMatch(ANALYTICS_CHOICE_SCRIPT, /cookie/i);
+});

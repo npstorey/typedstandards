@@ -10,7 +10,8 @@
 //     both orders the two scripts can run in. The `transformRequest` that the
 //     vendor's `init` receives is the function every redaction case below
 //     drives, so what is tested is the bytes the browser runs. The context holds
-//     `URL` and nothing else, so the function cannot read `location`.
+//     `URL` and a stand-in for the page's analytics script reporting an Allow
+//     kept, and nothing else, so the function cannot read `location`.
 //   - `AnalyticsTags` and `PrivacyStatement`, the real components, rendered to
 //     static markup with `react-dom/server`. The test runner does not load TSX,
 //     so a load hook transpiles `.tsx` files with the TypeScript compiler, and a
@@ -119,10 +120,14 @@ const VENDOR_STARTUP = 'window.plausible=(window.plausible||{});if(plausible.o){
 type Payload = Record<string, unknown>;
 type Transform = (payload: Payload) => Payload | null;
 
-/** Run the initializer and the vendor's start-up in `order`; the options `init` received. */
+/**
+ * Run the initializer and the vendor's start-up in `order`, in a page whose analytics
+ * script reports an Allow kept (the gate fails closed without one); the options `init` received.
+ */
 function initOptions(order: 'initializer first' | 'script first'): unknown[] {
   const received: unknown[] = [];
-  const sandbox: Record<string, unknown> = { URL, __init: (options: unknown) => received.push(options) };
+  const allowed = { read: () => ({ usable: true, hidden: false, off: false }) };
+  const sandbox: Record<string, unknown> = { URL, __init: (options: unknown) => received.push(options), __typedstandardsAnalytics: allowed };
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
   const scripts = order === 'initializer first' ? [PLAUSIBLE_INIT, VENDOR_STARTUP] : [VENDOR_STARTUP, PLAUSIBLE_INIT];
@@ -139,13 +144,14 @@ function shippedTransform(): Transform {
 
 // The send gate (IMPL TS-143; the seat's ruling 7227111427, "the off stops the loader
 // and every send, ahead of the redaction"): transformRequest asks the page's analytics
-// script (`ANALYTICS_CHOICE_SCRIPT`, analytics-notice.ts) whether the reader turned
-// analytics off, or whether this browser refuses the site's storage (the owner's B,
-// 7245138073), and drops the event if so; otherwise it hands the payload to the
-// redaction, whose bytes are unchanged.
+// script (`ANALYTICS_CHOICE_SCRIPT`, analytics-notice.ts) whether the reader allowed
+// analytics, and whether this browser keeps the site's storage (the owner's B,
+// 7245138073), and hands the payload to the redaction, whose bytes are unchanged, only
+// then. Without the page's script, or when reading the choice fails, it drops the event.
 const SEND_GATE =
-  'function(payload){var a=window.__typedstandardsAnalytics;' +
-  'if(a){var m=a.read();if(m.off||!m.usable)return null}' +
+  'function(payload){var a=window.__typedstandardsAnalytics,m=null;' +
+  'try{m=a&&typeof a.read==="function"?a.read():null}catch(e){m=null}' +
+  'if(!m||typeof m!=="object"||m.usable!==true||m.off!==false)return null;' +
   `return(${PLAUSIBLE_REDACT})(payload)}`;
 
 test("the initializer is the vendor's first line, then init with transformRequest", () => {
@@ -308,7 +314,9 @@ test('set: the vendor script and the initializer carrying transformRequest', () 
 function loaderFor(src: string): string {
   return (
     `(function(){var src=${JSON.stringify(src).replace(/</g, '\\u003c')};` +
-    'function load(){var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}' +
+    'function load(){var a=window.__typedstandardsAnalytics,m=null;' +
+    'try{m=a&&typeof a.read==="function"?a.read():null}catch(e){m=null}' +
+    'if(!m||typeof m!=="object"||m.usable!==true||m.off!==false)return;' +
     'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +
@@ -346,10 +354,10 @@ const onApi = { read: () => ({ usable: true, hidden: false, off: false }) };
 // A browser that refuses this site's storage (the owner's B, 7245138073).
 const refusedApi = { read: () => ({ usable: false, hidden: false, off: false }) };
 
-test('the loader inserts the vendor script, async, once, unless the reader turned analytics off', () => {
+test('the loader inserts the vendor script, async, once, only when the reader allowed analytics', () => {
   const script = { id: 'plausible-script', async: true, src: `https://plausible.io/js/${TEST_ID}.js` };
   assert.deepEqual(runLoader(TEST_CONFIG, onApi), [script]);
-  assert.deepEqual(runLoader(TEST_CONFIG, undefined), [script], 'without the page script: as built');
+  assert.deepEqual(runLoader(TEST_CONFIG, undefined), [], 'without the page script: nothing');
   assert.deepEqual(runLoader(TEST_CONFIG, onApi, 3), [script], 'loading again inserts nothing more');
   assert.deepEqual(runLoader(TEST_CONFIG, offApi), [], 'off: no request to plausible.io');
 });
@@ -393,12 +401,12 @@ test('the gate: off, every event is dropped, from any page', () => {
   }
 });
 
-test('the gate: on, or without the page script, the event goes to the redaction unchanged', () => {
+test('the gate: on, the event goes to the redaction unchanged; without the page script, it is dropped', () => {
   const redact = shippedTransform();
   for (const api of [onApi, undefined]) {
     const transform = gatedTransform(api);
     for (const event of [pageview(`${SITE}/badge`), pageview(`${SITE}/verify?url=${COMMITMENT}`, `${SITE}/verify/${HASH}`)]) {
-      assert.deepEqual(transform(structuredClone(event)), redact(structuredClone(event)), JSON.stringify(event));
+      assert.deepEqual(transform(structuredClone(event)), api ? redact(structuredClone(event)) : null, JSON.stringify(event));
     }
   }
 });
@@ -805,5 +813,59 @@ test('/privacy says the command-line tool verifies from a file with no network r
     const line = html.slice(at, html.indexOf('</p>', at));
     assert.match(line, /href="https:\/\/github\.com\/npstorey\/typedstandards\/tree\/main\/packages\/cli"[^>]*>command-line tool<\/a>/);
     assert.match(line, /reads it from a file\s+and makes no network request\./);
+  }
+});
+
+// --- AN15: the gate and the loader fail closed (typedstandards#188) -------------------
+//
+// Without the page's choice script, or when reading the choice fails, nothing loads and
+// nothing is sent. Each page below lacks a reading the gate and the loader can act on.
+
+const FAILED_READS: [string, unknown][] = [
+  ['no page script', undefined],
+  ['a page script with no read', {}],
+  ['a read that is not a function', { read: 5 }],
+  [
+    'a read that throws',
+    {
+      read: () => {
+        throw new Error('storage failure');
+      },
+    },
+  ],
+  ['a read that returns null', { read: () => null }],
+  ['a read that returns a string', { read: () => 'on' }],
+  ['usable not a boolean', { read: () => ({ usable: 'true', hidden: false, off: false }) }],
+  ['usable missing', { read: () => ({ hidden: false, off: false }) }],
+  ['off not a boolean', { read: () => ({ usable: true, hidden: false, off: 0 }) }],
+  ['off missing', { read: () => ({ usable: true, hidden: false }) }],
+];
+
+test('AN15: when reading the choice fails in any way, the loader inserts nothing', () => {
+  for (const [label, api] of FAILED_READS) {
+    assert.deepEqual(runLoader(TEST_CONFIG, api), [], label);
+    assert.deepEqual(runLoader(TEST_CONFIG, api, 3), [], `${label}: not even when asked to load again`);
+  }
+});
+
+test('AN15: when reading the choice fails in any way, the gate drops a pageview and a named event', () => {
+  for (const [label, api] of FAILED_READS) {
+    const transform = gatedTransform(api);
+    for (const event of [
+      pageview(`${SITE}/`),
+      { n: 'Outbound Link: Click', v: 1, u: `${SITE}/examples`, d: 'typedstandards.org', r: null, p: { url: 'https://example.org/' } },
+    ]) {
+      assert.equal(transform(structuredClone(event)), null, `${label}: ${JSON.stringify(event)}`);
+    }
+  }
+});
+
+test('AN15: with an Allow kept, the loader inserts the script once and the gate hands the event to the redaction', () => {
+  const script = { id: 'plausible-script', async: true, src: `https://plausible.io/js/${TEST_ID}.js` };
+  assert.deepEqual(runLoader(TEST_CONFIG, onApi, 3), [script]);
+  const transform = gatedTransform(onApi);
+  const redaction = vm.runInNewContext(`(${PLAUSIBLE_REDACT})`, { URL }) as Transform;
+  for (const event of [pageview(`${SITE}/badge`), pageview(`${SITE}/verify/${HASH}`, `${SITE}/verify?hash=${HASH}`)]) {
+    assert.deepEqual(transform(structuredClone(event)), redaction(structuredClone(event)), JSON.stringify(event));
   }
 });
