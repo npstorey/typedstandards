@@ -391,3 +391,47 @@ test('AN4: the script uses no construct the loader does not use', async () => {
   assert.ok(!ANALYTICS_CHOICE_SCRIPT.includes('</'));
   assert.doesNotMatch(ANALYTICS_CHOICE_SCRIPT, /cookie/i);
 });
+
+// --- AN12: another open tab --------------------------------------------------------------
+//
+// Measured in Chromium on build CA, on main and on a draft of the asking box: a tab that
+// loaded the vendor's script after an Allow sent its engagement events at each hide after
+// Don't allow in another tab, since those events pass outside the gate and the stop acts on
+// the page in view only. The browser tells every other tab of the same site that its
+// storage changed (the `storage` event); the page then reads the answer again, and a page
+// that was allowed calls the loader's stop once the Allow is no longer kept.
+
+test("AN12: Don't allow in another tab stops a page that was allowed, once", async () => {
+  const storage = new MemoryStorage();
+  const a = await page({ storage, listen: true });
+  const b = await page({ storage, listen: true });
+  assert.equal(a.api().on(), true);
+  assert.equal(b.api().off(), true);
+  a.dispatchStorage(KEY);
+  assert.deepEqual(a.stops, [true], 'tab A is stopped, reading the Don\'t allow kept');
+  assert.equal(a.attrs.get('data-analytics-state'), 'off');
+  assert.equal(a.attrs.get('data-analytics-answer'), 'deny');
+  a.dispatchStorage(KEY);
+  assert.deepEqual(a.stops, [true], 'once: it was no longer allowed');
+});
+
+test('AN12: a storage change that leaves the Allow kept, or another key, or a page never allowed: no stop', async () => {
+  const storage = new MemoryStorage();
+  const a = await page({ storage, listen: true });
+  const b = await page({ storage, listen: true });
+  a.api().on();
+  b.api().hide();
+  a.dispatchStorage(KEY);
+  a.dispatchStorage('another-key');
+  assert.deepEqual(a.stops, [], 'still allowed');
+  const c = await page({ storage: new MemoryStorage(), listen: true });
+  c.dispatchStorage(KEY);
+  assert.deepEqual(c.stops, [], 'never allowed');
+  // Every key cleared at once (`key` null) is read as a change too.
+  const shared = new MemoryStorage();
+  const d = await page({ storage: shared, listen: true });
+  d.api().on();
+  shared.data.clear();
+  d.dispatchStorage(null);
+  assert.deepEqual(d.stops, [true]);
+});
