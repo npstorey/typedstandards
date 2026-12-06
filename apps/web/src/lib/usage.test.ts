@@ -244,6 +244,10 @@ const VARS = {
   'first-month': 'November 2026',
   'dashboard-label': dashboardLabel(DASHBOARD),
   'dashboard-url': DASHBOARD,
+  // The notice phase's {asking-day}: UsageStatement's ASKING_DAY as the site writes a day.
+  'asking-day': ((day: unknown) => (typeof day === 'string' ? longDay(day) : 'ASKING_DAY is not set'))(
+    ((await import(USAGE_COMPONENT)) as { ASKING_DAY?: unknown }).ASKING_DAY,
+  ),
 };
 
 async function allStates(): Promise<[string, Config][]> {
