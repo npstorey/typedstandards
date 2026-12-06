@@ -128,6 +128,11 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  * through the loader's stop, IMPL TS-143b; the answer stays kept if that stop
  * fails). After an answer the box stays on that page with its after-answer
  * body until the hide or the next page.
+ *
+ * ANOTHER TAB. When another tab of this site changes what is kept (the
+ * browser's `storage` event), the attributes are read again, and a page that
+ * was allowed calls the loader's stop once the Allow is no longer kept, so a
+ * Don't allow given in one tab ends the sending of every other open tab.
  */
 export const ANALYTICS_CHOICE_SCRIPT =
   '(function(){' +
@@ -174,4 +179,7 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'on:function(){if(!keep("allow"))return false;state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
   'if(typeof window.__typedstandardsAnalyticsLoad==="function")window.__typedstandardsAnalyticsLoad();return true}};' +
+  'if(typeof window.addEventListener==="function")window.addEventListener("storage",function(e){' +
+  'if(e&&e.key!==KEY&&e.key!==null)return;var was=root.getAttribute("data-analytics-state"),m=state();' +
+  'if(was==="on"&&m.answer!=="allow"){try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(x){}}});' +
   'place()})()';
