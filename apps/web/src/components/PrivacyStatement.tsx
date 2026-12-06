@@ -178,7 +178,7 @@ function longDay(day: string): string {
  * where this build counts (`privacy-last-changed`, W0-23 = B): the UTC day the
  * pull request that last changed `/privacy` merges.
  */
-export const PRIVACY_LAST_CHANGED = "2026-12-04";
+export const PRIVACY_LAST_CHANGED = "2026-12-06";
 
 /**
  * typedstandards#143's note on the lookup count, which the footer and the verify
