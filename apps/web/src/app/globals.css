@@ -127,11 +127,16 @@ html[data-analytics-notice="show"][data-analytics-place="fixed"] body {
   padding-bottom: calc(var(--analytics-notice-h) + 2 * var(--analytics-notice-gap));
 }
 
-/* The two states, on the notice and on the privacy page's control; the off
-   only where the browser can keep it. */
-html[data-analytics-state="off"] .analytics-when-on,
-html:not([data-analytics-state="off"]) .analytics-when-off,
-html[data-analytics-storage="none"] .analytics-needs-storage {
+/* The answer the page's analytics script read (data-analytics-answer: "none",
+   "allow" or "deny"), on the notice and on the privacy page's control. Each
+   element shows only in the states its class names; without the attribute (no
+   JavaScript) none of them shows, and neither does the notice or the control. */
+html:not([data-analytics-answer="none"]) .analytics-if-none,
+html:not([data-analytics-answer="allow"]) .analytics-if-allow,
+html:not([data-analytics-answer="deny"]) .analytics-if-deny,
+html:not([data-analytics-answer="allow"]):not([data-analytics-answer="deny"]) .analytics-if-answered,
+html[data-analytics-answer="allow"] .analytics-unless-allow,
+html[data-analytics-answer="deny"] .analytics-unless-deny {
   display: none !important;
 }
 
