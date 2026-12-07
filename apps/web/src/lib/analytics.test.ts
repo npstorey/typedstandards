@@ -156,7 +156,11 @@ const SEND_GATE =
 
 test("the initializer is the vendor's first line, then init with transformRequest", () => {
   assert.equal(PLAUSIBLE_QUEUE, VENDOR_QUEUE_LINE);
-  assert.equal(PLAUSIBLE_INIT as string, `${VENDOR_QUEUE_LINE}\nplausible.init({transformRequest:${SEND_GATE}})`);
+  // C8 = A: no outbound-link, file-download or form-submission event is sent.
+  assert.equal(
+    PLAUSIBLE_INIT as string,
+    `${VENDOR_QUEUE_LINE}\nplausible.init({transformRequest:${SEND_GATE},outboundLinks:false,fileDownloads:false,formSubmissions:false})`,
+  );
   assert.ok(!PLAUSIBLE_INIT.includes('<'), 'nothing in it can close the script element');
 });
 
@@ -165,8 +169,9 @@ for (const order of ['initializer first', 'script first'] as const) {
     const received = initOptions(order);
     assert.equal(received.length, 1);
     const options = received[0] as Record<string, unknown>;
-    assert.deepEqual(Object.keys(options), ['transformRequest']);
+    assert.deepEqual(Object.keys(options), ['transformRequest', 'outboundLinks', 'fileDownloads', 'formSubmissions']);
     assert.equal(typeof options.transformRequest, 'function');
+    assert.deepEqual([options.outboundLinks, options.fileDownloads, options.formSubmissions], [false, false, false]);
   });
 }
 

@@ -148,12 +148,12 @@ function assertServedAsRuled(html: string, id: string, word: NoticeWord): void {
     assert.equal(text(el), fill(word.text), id);
     const links = anchors(el);
     if (id === 'notice-privacy-link') {
-      // One element per link: before an answer, /privacy; after one, /privacy#analytics.
+      // The element is the link: one, to /privacy#analytics, in every state of the box (C4 = A).
       assert.equal(links.length, 1, 'the element is the link');
       const href = links[0].href;
       assert.ok((word.links ?? []).some((l) => l.href === href && l.text === links[0].text), `${id}: ${href}`);
       seenLinks.push(href);
-      assert.deepEqual(classesOf(el), [href === '/privacy' ? 'analytics-if-none' : 'analytics-if-answered'], `${id} ${href}`);
+      assert.deepEqual(classesOf(el), want === null ? [] : [want], `${id} ${href}: its class`);
     } else {
       assert.deepEqual(links, (word.links ?? []).map(({ text: t, href, external }) => (external ? { text: t, href, external } : { text: t, href })), `${id}: links`);
       assert.deepEqual(classesOf(el), want === null ? [] : [want], `${id}: its class`);
@@ -195,7 +195,8 @@ test("AN5, AN8 and AN9: the box's order in each state, and the link's target", a
     elements(html, 'notice-privacy-link')
       .filter((el) => shows(classesOf(el), answer))
       .map((el) => /^<a href="([^"]+)"/.exec(el)![1]);
-  assert.deepEqual(link('none'), ['/privacy']);
+  // C4 = A: to the analytics section in every state.
+  assert.deepEqual(link('none'), ['/privacy#analytics']);
   assert.deepEqual(link('allow'), ['/privacy#analytics']);
   assert.deepEqual(link('deny'), ['/privacy#analytics']);
 });

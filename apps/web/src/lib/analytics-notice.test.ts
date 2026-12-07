@@ -126,9 +126,10 @@ test('the notice: its heading names it, and it asks, with Allow, Don\'t allow, t
   assert.match(buttons[0][1], /analytics-if-none/, 'Allow shows only before an answer');
   assert.match(buttons[1][1], /analytics-if-none/, "and Don't allow");
   assert.doesNotMatch(buttons[2][1], /analytics-/, 'the hide shows in every state');
-  assert.match(html, /<a href="\/privacy" data-statement="notice-privacy-link" class="[^"]*analytics-if-none"[^>]*>Full privacy page<\/a>/);
-  // After an answer, the link opens the page at the control.
-  assert.match(html, /<a href="\/privacy#analytics" data-statement="notice-privacy-link" class="[^"]*analytics-if-answered"[^>]*>Full privacy page<\/a>/);
+  // In every state, the link opens the page at its analytics section (C4 = A).
+  const links = [...html.matchAll(/<a href="([^"]*)" data-statement="notice-privacy-link" class="([^"]*)"[^>]*>Full privacy page<\/a>/g)];
+  assert.deepEqual(links.map((l) => l[1]), ['/privacy#analytics']);
+  assert.doesNotMatch(links[0][2], /analytics-/, 'shown in every state');
   assert.doesNotMatch(html, /cookie/i);
 });
 
