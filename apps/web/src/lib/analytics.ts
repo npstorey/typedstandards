@@ -137,8 +137,8 @@ export const PLAUSIBLE_QUEUE =
  *     same-host referrer that is not a verify address, is left as it is.
  *   - An event sent from a verify page carries no properties: the vendor's
  *     outbound-link and file-download events put the link's address in
- *     `p.url` (`tracker/src/custom-events.js:92-107`), and the vendor's site
- *     settings, not this code, turn them on.
+ *     `p.url` (`tracker/src/custom-events.js:92-107`), and the initializer
+ *     turns them off (`PLAUSIBLE_INIT`).
  *   - A page address that does not parse drops the event; a referrer that does
  *     not parse is dropped.
  * Every other payload field, and every other page's address, is left as the
@@ -184,8 +184,11 @@ export const PLAUSIBLE_GATE =
   'if(!m||typeof m!=="object"||m.usable!==true||m.off!==false)return null;' +
   `return(${PLAUSIBLE_REDACT})(payload)}`;
 
-/** The inline initializer: the vendor's first line, then `plausible.init` with the gate. */
-export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE}})`;
+/**
+ * The inline initializer: the vendor's first line, then `plausible.init` with the gate,
+ * and with the outbound-link, file-download and form-submission events off (C8).
+ */
+export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE},outboundLinks:false,fileDownloads:false,formSubmissions:false})`;
 
 /**
  * The vendor's event endpoint: its script POSTs every event here, through the
@@ -204,7 +207,7 @@ export const PLAUSIBLE_ENDPOINT = 'https://plausible.io/api/event';
  * so no caller can load the script while either holds. Without the page's
  * script, or when reading the choice fails in any way, it inserts nothing. It
  * leaves itself at `window.__typedstandardsAnalyticsLoad`, which the privacy
- * page's "Turn analytics on" calls. The address is written as a JSON string with `<`
+ * page's "Allow analytics" calls. The address is written as a JSON string with `<`
  * escaped, so no script key can close the element.
  *
  * THE STOP (IMPL TS-143b; the seat's ruling 7258719073, "the off should stop

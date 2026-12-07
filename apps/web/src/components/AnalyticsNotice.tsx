@@ -125,12 +125,9 @@ export function AnalyticsNotice({ holder }: { holder: string }) {
             {words["notice-hide-means"]}
           </span>
         </div>
-        {/* After an answer, the link opens the privacy page at the control that
-            changes it. */}
-        <a href="/privacy" data-statement="notice-privacy-link" className={`${LINK} analytics-if-none`}>
-          {words["notice-privacy-link"]}
-        </a>
-        <a href="/privacy#analytics" data-statement="notice-privacy-link" className={`${LINK} analytics-if-answered`}>
+        {/* In every state, the link opens the privacy page at its analytics section,
+            where the control changes the answer (C4 = A). */}
+        <a href="/privacy#analytics" data-statement="notice-privacy-link" className={LINK}>
           {words["notice-privacy-link"]}
         </a>
       </div>
