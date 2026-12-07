@@ -170,7 +170,7 @@ function DashboardSection({ dashboardUrl, count }: { dashboardUrl: string; count
       </p>
       {count && ASKING_DAY !== null && (
         <p data-statement="usage-counts-differ">
-          {`The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each opening of a link to a record is one lookup, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since ${longDay(ASKING_DAY)} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.`}
+          {`The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each lookup is one opening of a link to a record, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since ${longDay(ASKING_DAY)} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.`}
         </p>
       )}
       <p data-statement="usage-analytics-link">

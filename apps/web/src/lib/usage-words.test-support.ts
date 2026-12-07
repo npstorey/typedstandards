@@ -129,7 +129,7 @@ export const WORDS: Record<string, Word> = {
     links: [{ text: 'The privacy page', href: '/privacy#analytics' }],
   },
   'usage-counts-differ': {
-    text: "The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each opening of a link to a record is one lookup, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since {asking-day} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.",
+    text: "The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each lookup is one opening of a link to a record, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since {asking-day} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.",
     conditions: { count: 'on', analytics: 'on', dashboard: 'set' },
   },
   'lookups-listed': {
