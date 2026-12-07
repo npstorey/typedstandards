@@ -59,11 +59,11 @@ export function noticeWords(holder: string) {
     'notice-allow': 'Allow analytics',
     'notice-dont-allow': "Don't allow analytics",
     'notice-hide': 'Hide this message',
-    'notice-hide-means': `If you hide this message, nothing is sent to ${holder}.`,
+    'notice-hide-means': `If you hide this message or do not answer, nothing is sent to ${holder}.`,
     'notice-privacy-link': 'Full privacy page',
-    'notice-allowed': `You chose Allow analytics. Your browser will send the address of each page you visit on this site to ${holder}.`,
+    'notice-allowed': `You chose “Allow analytics”. Your browser will send the address of each page you visit on this site to ${holder}.`,
     'notice-verify-line-allowed': "A verify page's address is sent without what you verify.",
-    'notice-not-allowed': `You chose Don't allow analytics. Nothing is sent to ${holder}.`,
+    'notice-not-allowed': `You chose “Don't allow analytics”. Nothing is sent to ${holder}.`,
     'notice-way-back-after': 'You can change this on the privacy page.',
   };
 }

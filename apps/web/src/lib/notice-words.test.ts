@@ -4,7 +4,7 @@
 // from the ruled words file). Each entry's element carries its served id; its text is the
 // ruled text with `{service}` and `{key}` filled; its links are as ruled; its class is
 // the one its `state` names in the stylesheet; each surface shows its words in the ruled
-// order in each state. The six statements the notice phase leaves as served are pinned by
+// order in each state. The four statements the notice phase leaves as served are pinned by
 // the sha256 of their markup at the base, 8cdf19f1, and the retired words appear nowhere.
 // The browser reads of the same states are the phase's evidence, not these tests.
 
@@ -101,6 +101,8 @@ const STATE_CLASS: Record<string, string | null> = {
   'after an answer': 'analytics-if-answered',
   "the browser refuses this site's storage": 'analytics-storage-refused',
   "unless the browser refuses this site's storage; shown without JavaScript too": 'analytics-unless-refused',
+  "unless the browser refuses this site's storage": 'analytics-unless-refused',
+  'the choice script has not run on the page: without JavaScript, or where it fails to load or run': 'analytics-without-script',
   "the browser keeps this site's storage": 'analytics-with-storage',
   "the browser keeps this site's storage; no answer is kept": 'analytics-if-none',
   "the browser keeps this site's storage; Allow is kept": 'analytics-if-allow',
@@ -256,16 +258,15 @@ test('AN5: each state class has its rule in the stylesheet, and the control show
 
 // sha256 of each statement's markup, rendered from PrivacyStatement at the base (8cdf19f1),
 // the same in each analytics state; the dashboard line only where the dashboard is set.
+// (`analytics-redaction` and `analytics-objection-no-storage` serve ruled words from C8 and C6.)
 const UNCHANGED: Record<string, string> = {
-  'analytics-redaction': '4825e1da56d337e6ccdc44b6e4211f35d62d19d73d21abe4a6f2ddefe1b6714e',
   'analytics-dashboard': '4e70498249587a362668d6b22dc495fbc98e6221fd41478907090e230efd0c5b',
   'analytics-vendor': '93f995483f3697e99bac18f8e460c494ccd2b374bea5203975504c7521803203',
-  'analytics-objection-no-storage': 'bb59835cbe571fa2d5f851fffe0ba97c64e15efc0a07a16e824296a890da0e09',
   'storage-no-storage': 'f29d63f8db5832684bd478bdd1422cbcc90799f5b587429a9a69d30acea58e6f',
   'other-sites': 'bb28a174b17fe07401216f96920ab11db949d1b604ecb135af3001419f2656a6',
 };
 
-test('AN5: the six statements the phase leaves are byte-identical to the base, in every analytics state', () => {
+test('AN5: the four statements the phase leaves are byte-identical to the base, in every analytics state', () => {
   for (const [label, props] of PRIVACY_CONFIGS) {
     const html = markup(createElement(PrivacyStatement, props));
     for (const [id, sha] of Object.entries(UNCHANGED)) {
@@ -291,6 +292,14 @@ const RETIRED = [
   'To object, turn analytics off below.',
   'this page shows a button that turns analytics off',
   'and that you turned analytics off if you did',
+  // The words check's card (7496138899): C3, C5, C6, C7 and C8 replace these.
+  'If you hide this message, nothing',
+  'You chose Allow analytics.',
+  "You chose Don't allow analytics.",
+  'To object, use an ad blocker',
+  'It remembers that you hid its message',
+  "Depending on this site's settings with Plausible",
+  "A click on a link from a verify page is sent without the link's address.",
 ];
 
 test('AN5: the retired words appear in no render of the box, the control or /privacy', async () => {

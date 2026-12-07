@@ -72,17 +72,14 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         <code className="font-mono">plausible.io</code>.
         For each page you view, the script sends Plausible the page&apos;s address,
         the address of the page that linked you to it, and how long you spent on
-        the page and how far you scrolled. Depending on this site&apos;s settings
-        with Plausible, a click on a link to another site, or on a file download,
-        also sends that link&apos;s address.
+        the page and how far you scrolled.
       </p>
       <p data-statement="analytics-redaction" className="analytics-unless-refused">
         Before anything is sent, the script removes what you verify. The address
         of a verify page is sent as <code className="font-mono">/verify</code>, or
         as <code className="font-mono">/verify/[record]</code> for a record&apos;s
         own page, with nothing after it. The address of the page that linked you
-        is shortened the same way when it is a verify page on this site. A click
-        on a link from a verify page is sent without the link&apos;s address.
+        is shortened the same way when it is a verify page on this site.
       </p>
       {dashboardUrl && (
         <p data-statement="analytics-dashboard">
@@ -107,7 +104,7 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
           where it refuses storage, this site does not ask, nothing is sent here and
           the way to object is for another browser, naming no flag kept in this
           storage (B; the seat's read 7228204844, finding 2); without JavaScript,
-          the sentence of every build. */}
+          the sentence that says this site cannot ask there (C6). */}
       <p data-statement="analytics-objection" className="analytics-with-storage">
         To object, do not allow analytics. If you allowed it, you can change your
         answer below. You can also use an ad blocker or other content blocker that
@@ -126,14 +123,8 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         other content blocker.
       </p>
       <p data-statement="analytics-objection-no-storage" className="analytics-without-script">
-        To object, use an ad blocker or other content blocker that blocks{" "}
-        <code className="font-mono">plausible.io</code>, or set the browser flag
-        Plausible describes at{" "}
-        <External href="https://plausible.io/docs/excluding-localstorage">
-          plausible.io/docs/excluding-localstorage
-        </External>
-        . If your browser does not load Plausible&apos;s script, nothing is sent
-        to <code className="font-mono">plausible.io</code>.
+        Without JavaScript, this site cannot ask, so Plausible&apos;s script does not
+        load and nothing is sent to <code className="font-mono">plausible.io</code>.
       </p>
       <AnalyticsChoice holder={holder} />
     </Section>
@@ -150,7 +141,7 @@ function StorageWithAnalytics() {
   return (
     <>
       <p data-statement="storage" className="analytics-with-storage">
-        This site sets no cookies. It remembers that you hid its message, and your
+        This site sets no cookies. It remembers whether you hid its message, and your
         answer about analytics if you gave one. It keeps both in your browser&apos;s
         storage for this site, under the name{" "}
         <code className="font-mono">{ANALYTICS_MEMORY_KEY}</code>, and uses them for

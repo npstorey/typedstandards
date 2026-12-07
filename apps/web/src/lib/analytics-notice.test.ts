@@ -85,11 +85,11 @@ test('the notice says what the ruled rows say, for Plausible', async () => {
     'notice-allow': 'Allow analytics',
     'notice-dont-allow': "Don't allow analytics",
     'notice-hide': 'Hide this message',
-    'notice-hide-means': 'If you hide this message, nothing is sent to Plausible.',
+    'notice-hide-means': 'If you hide this message or do not answer, nothing is sent to Plausible.',
     'notice-privacy-link': 'Full privacy page',
-    'notice-allowed': 'You chose Allow analytics. Your browser will send the address of each page you visit on this site to Plausible.',
+    'notice-allowed': 'You chose “Allow analytics”. Your browser will send the address of each page you visit on this site to Plausible.',
     'notice-verify-line-allowed': "A verify page's address is sent without what you verify.",
-    'notice-not-allowed': "You chose Don't allow analytics. Nothing is sent to Plausible.",
+    'notice-not-allowed': "You chose “Don't allow analytics”. Nothing is sent to Plausible.",
     'notice-way-back-after': 'You can change this on the privacy page.',
   });
 });
@@ -114,8 +114,8 @@ test('the notice: its heading names it, and it asks, with Allow, Don\'t allow, t
   assert.match(html, /<h2 id="analytics-notice-heading"[^>]*>Site analytics<\/h2>/);
   assert.match(html, /class="[^"]*analytics-if-none">May your browser send the address of each page you visit on this site to Plausible, an analytics service that counts visits\?/);
   assert.match(html, /class="[^"]*analytics-if-none">If you allow analytics, a verify page&#x27;s address is sent without what you verify\./);
-  assert.match(html, /class="[^"]*analytics-if-allow">You chose Allow analytics\. Your browser will send the address of each page you visit on this site to Plausible\./);
-  assert.match(html, /class="[^"]*analytics-if-deny">You chose Don&#x27;t allow analytics\. Nothing is sent to Plausible\./);
+  assert.match(html, /class="[^"]*analytics-if-allow">You chose “Allow analytics”\. Your browser will send the address of each page you visit on this site to Plausible\./);
+  assert.match(html, /class="[^"]*analytics-if-deny">You chose “Don&#x27;t allow analytics”\. Nothing is sent to Plausible\./);
   assert.match(html, /class="[^"]*analytics-if-answered">You can change this on the privacy page\./);
   // Three buttons, in one style: Allow and Don't allow before an answer, the hide in every state.
   const buttons = [...html.matchAll(/<button type="button" data-statement="[^"]*" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
@@ -484,7 +484,7 @@ test('/privacy with the tag: the storage statement says what is kept, where, and
   const statement = html.slice(at, html.indexOf('</p>', at));
   assert.match(
     statement,
-    /This site sets no cookies\. It remembers that you hid its message, and your\s+answer about analytics if you gave one\. It keeps both in your browser&#x27;s\s+storage for this site, under the name <code class="font-mono">typedstandards-analytics<\/code>, and uses them for\s+six months\./,
+    /This site sets no cookies\. It remembers whether you hid its message, and your\s+answer about analytics if you gave one\. It keeps both in your browser&#x27;s\s+storage for this site, under the name <code class="font-mono">typedstandards-analytics<\/code>, and uses them for\s+six months\./,
   );
   assert.doesNotMatch(statement, /stores nothing in your browser/);
   assert.match(html, /data-statement="storage" class="analytics-with-storage"/);
@@ -515,12 +515,12 @@ test('/privacy with the tag: the way back, after the way to object (N4, N5)', as
     objection,
     /^data-statement="analytics-objection" class="analytics-with-storage">To object, do not allow analytics\. If you allowed it, you can change your\s+answer below\. You can also use an ad blocker or other content blocker that\s+blocks/,
   );
-  // Under B (7245138073) today's sentence shows only without JavaScript; a browser that
-  // refuses storage has a form of its own (below).
+  // Without JavaScript the sentence C6 ruled shows (7496138899); a browser that refuses
+  // storage has a form of its own (below).
   const plain = html.slice(html.indexOf('data-statement="analytics-objection-no-storage"'));
   assert.match(
     plain,
-    /^data-statement="analytics-objection-no-storage" class="analytics-without-script">To object, use an ad blocker or other content blocker that blocks/,
+    /^data-statement="analytics-objection-no-storage" class="analytics-without-script">Without JavaScript, this site cannot ask, so Plausible&#x27;s script does not\s+load and nothing is sent to <code class="font-mono">plausible\.io<\/code>\./,
   );
   const css = source('app/globals.css');
   assert.match(css, /\.analytics-with-storage,\s*html\[data-analytics-storage="kept"\] \.analytics-without-storage \{\s*display: none;/);

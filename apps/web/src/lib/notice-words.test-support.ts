@@ -1,6 +1,7 @@
-// Test support, not a test: the 23 statements the analytics box and /privacy serve
+// Test support, not a test: the 25 statements the analytics box and /privacy serve
 // from the notice phase of TS-INDEX (typedstandards#188), copied from the ruled words
-// file entry by entry (the owner ruled N1 to N7 A): each id's text, the conditions it
+// file entry by entry (the owner ruled N1 to N7 A, then the words check's card C1 B, C2 B
+// and C3 to C8 A): each id's text, the conditions it
 // is shown under, and its links. `servedAs` is the `data-statement` value each is
 // served under (ids 1a): an entry that replaces one statement keeps that statement's
 // value; every other entry is served under its own id. A name in braces is a variable,
@@ -58,7 +59,7 @@ export const NOTICE_WORDS: Record<string, NoticeWord> = {
     servedAs: 'notice-hide',
   },
   'notice-hide-means': {
-    text: 'If you hide this message, nothing is sent to {service}.',
+    text: 'If you hide this message or do not answer, nothing is sent to {service}.',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'before an answer, beside the hide' },
     servedAs: 'notice-hide-means',
   },
@@ -66,13 +67,12 @@ export const NOTICE_WORDS: Record<string, NoticeWord> = {
     text: 'Full privacy page',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'every state of the box' },
     links: [
-      { text: 'Full privacy page', href: '/privacy', when: 'before an answer, as served today while analytics is on' },
-      { text: 'Full privacy page', href: '/privacy#analytics', when: 'after an answer, as served today after the off' },
+      { text: 'Full privacy page', href: '/privacy#analytics', when: 'every state of the box' },
     ],
     servedAs: 'notice-privacy-link',
   },
   'notice-allowed': {
-    text: 'You chose Allow analytics. Your browser will send the address of each page you visit on this site to {service}.',
+    text: 'You chose “Allow analytics”. Your browser will send the address of each page you visit on this site to {service}.',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'after Allow, on the page where the answer was given, until the hide or the next page' },
     servedAs: 'notice-allowed',
   },
@@ -82,7 +82,7 @@ export const NOTICE_WORDS: Record<string, NoticeWord> = {
     servedAs: 'notice-verify-line-allowed',
   },
   'notice-not-allowed': {
-    text: 'You chose Don\'t allow analytics. Nothing is sent to {service}.',
+    text: 'You chose “Don\'t allow analytics”. Nothing is sent to {service}.',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'after Don\'t allow, on the page where the answer was given, until the hide or the next page' },
     servedAs: 'notice-not-allowed',
   },
@@ -97,7 +97,7 @@ export const NOTICE_WORDS: Record<string, NoticeWord> = {
     servedAs: 'analytics-refused',
   },
   'privacy-analytics-what': {
-    text: 'This site counts visits with Plausible Analytics only if you allow it. If you allow analytics, your browser loads Plausible\'s script from plausible.io. For each page you view, the script sends Plausible the page\'s address, the address of the page that linked you to it, and how long you spent on the page and how far you scrolled. Depending on this site\'s settings with Plausible, a click on a link to another site, or on a file download, also sends that link\'s address.',
+    text: 'This site counts visits with Plausible Analytics only if you allow it. If you allow analytics, your browser loads Plausible\'s script from plausible.io. For each page you view, the script sends Plausible the page\'s address, the address of the page that linked you to it, and how long you spent on the page and how far you scrolled.',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'unless the browser refuses this site\'s storage; shown without JavaScript too' },
     servedAs: 'analytics-what',
   },
@@ -140,8 +140,18 @@ export const NOTICE_WORDS: Record<string, NoticeWord> = {
     servedAs: 'privacy-choice-dont-allow',
   },
   'privacy-storage': {
-    text: 'This site sets no cookies. It remembers that you hid its message, and your answer about analytics if you gave one. It keeps both in your browser\'s storage for this site, under the name {key}, and uses them for six months.',
+    text: 'This site sets no cookies. It remembers whether you hid its message, and your answer about analytics if you gave one. It keeps both in your browser\'s storage for this site, under the name {key}, and uses them for six months.',
     conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'the browser keeps this site\'s storage' },
     servedAs: 'storage',
+  },
+  'privacy-analytics-no-script': {
+    text: 'Without JavaScript, this site cannot ask, so Plausible\'s script does not load and nothing is sent to plausible.io.',
+    conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'the choice script has not run on the page: without JavaScript, or where it fails to load or run' },
+    servedAs: 'analytics-objection-no-storage',
+  },
+  'privacy-analytics-redaction': {
+    text: 'Before anything is sent, the script removes what you verify. The address of a verify page is sent as /verify, or as /verify/[record] for a record\'s own page, with nothing after it. The address of the page that linked you is shortened the same way when it is a verify page on this site.',
+    conditions: { count: 'any', analytics: 'on', dashboard: 'any', state: 'unless the browser refuses this site\'s storage' },
+    servedAs: 'analytics-redaction',
   },
 };
