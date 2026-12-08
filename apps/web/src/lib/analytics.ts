@@ -187,6 +187,8 @@ export const PLAUSIBLE_GATE =
 /**
  * The inline initializer: the vendor's first line, then `plausible.init` with the gate,
  * and with the outbound-link, file-download and form-submission events off (C8).
+ * A kind the service's settings turn on later, beyond these three, is sent
+ * until the privacy page's words or this code catch up.
  */
 export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE},outboundLinks:false,fileDownloads:false,formSubmissions:false})`;
 
