@@ -157,7 +157,7 @@ function LookupSection() {
  * from the served page after the deploy. `null` until then, and while it is
  * `null`, `usage-counts-differ` does not render.
  */
-export const ASKING_DAY: string | null = null;
+export const ASKING_DAY: string | null = "2026-12-09";
 
 /**
  * The dashboard section. Where `usage-counts-differ` renders (the count on and
