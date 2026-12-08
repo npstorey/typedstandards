@@ -96,6 +96,13 @@ interface Page {
   transform(payload: Payload): Payload | null;
   /** The page's own `storage` listeners, with `listen`. */
   dispatchStorage(key: string | null): void;
+  /** Any other listener the page set, on `window` or `document`, with `listen`. */
+  dispatch(target: 'window' | 'document', type: string, event?: Record<string, unknown>): void;
+  /** The types the page listens for, with `listen`; `capture` marks a capture listener. */
+  listening(): string[];
+  /** With `timers`: the delays the page asked for, and a run of every timer due by the clock. */
+  delays: number[];
+  runTimers(): void;
   cookieTouched: boolean;
 }
 
@@ -110,6 +117,8 @@ async function page(opts: {
   notice?: boolean;
   tag?: boolean;
   listen?: boolean;
+  /** `setTimeout` and `clearTimeout` on the page's clock, as a browser has them. */
+  timers?: boolean;
 }): Promise<Page> {
   const { ANALYTICS_CHOICE_SCRIPT, ANALYTICS_API } = await notice();
   const clock = { now: opts.now ?? T0 };
@@ -117,6 +126,10 @@ async function page(opts: {
   const state = { loads: 0, stops: [] as boolean[], cookieTouched: false };
   const inserted: { id: string; src: string }[] = [];
   const listeners: ((e: { key: string | null }) => void)[] = [];
+  const others: { target: 'window' | 'document'; type: string; capture: boolean; fn: (e: Record<string, unknown>) => void }[] = [];
+  const timers: { id: number; due: number; fn: () => void }[] = [];
+  const delays: number[] = [];
+  let nextTimer = 1;
   const received: { transformRequest?: (p: Payload) => Payload | null }[] = [];
   class ClockDate extends Date {
     constructor(...args: unknown[]) {
@@ -128,7 +141,7 @@ async function page(opts: {
     }
   }
   const noticeElement = opts.notice === false ? null : { getBoundingClientRect: () => BOX, contains: (el: unknown) => el === noticeElement };
-  const document = {
+  const document: Record<string, unknown> = {
     documentElement: {
       setAttribute: (k: string, v: string) => attrs.set(k, String(v)),
       getAttribute: (k: string) => attrs.get(k) ?? null,
@@ -150,8 +163,24 @@ async function page(opts: {
   sandbox.window = sandbox;
   if (opts.storage) sandbox.localStorage = opts.storage;
   if (opts.listen) {
-    sandbox.addEventListener = (type: string, fn: (e: { key: string | null }) => void) => {
+    sandbox.addEventListener = (type: string, fn: (e: { key: string | null }) => void, capture?: unknown) => {
       if (type === 'storage') listeners.push(fn);
+      else others.push({ target: 'window', type, capture: capture === true, fn: fn as never });
+    };
+    document.addEventListener = (type: string, fn: (e: Record<string, unknown>) => void, capture?: unknown) => {
+      others.push({ target: 'document', type, capture: capture === true, fn });
+    };
+  }
+  if (opts.timers) {
+    sandbox.setTimeout = (fn: () => void, ms: number) => {
+      delays.push(ms);
+      const id = nextTimer++;
+      timers.push({ id, due: clock.now + ms, fn });
+      return id;
+    };
+    sandbox.clearTimeout = (id: number) => {
+      const at = timers.findIndex((t) => t.id === id);
+      if (at !== -1) timers.splice(at, 1);
     };
   }
   if (!opts.tag) {
@@ -193,6 +222,17 @@ async function page(opts: {
     },
     dispatchStorage: (key) => {
       for (const fn of listeners) fn({ key });
+    },
+    dispatch: (target, type, event = {}) => {
+      for (const l of others.filter((o) => o.target === target && o.type === type)) l.fn(event);
+    },
+    listening: () => others.map((o) => `${o.target} ${o.type}${o.capture ? ' (capture)' : ''}`),
+    delays,
+    runTimers: () => {
+      for (const t of timers.filter((x) => x.due <= clock.now)) {
+        timers.splice(timers.indexOf(t), 1);
+        t.fn();
+      }
     },
   };
 }
@@ -434,4 +474,112 @@ test('AN12: a storage change that leaves the Allow kept, or another key, or a pa
   shared.data.clear();
   d.dispatchStorage(null);
   assert.deepEqual(d.stops, [true]);
+});
+
+// --- AN17: an Allow that stops being live sends nothing more ------------------------------
+//
+// Once an Allow stops being live, nothing more is sent from any page, the page in view
+// included: at its lapse, six months from its own time, and when this site's storage is
+// cleared in the same tab while the page is open. The page then calls the tag's stop, once.
+
+/** An Allow, as the asking box keeps it, that is live until `until`. */
+function allowUntil(until: number): string {
+  const d = new Date(until);
+  d.setUTCMonth(d.getUTCMonth() - 6);
+  return JSON.stringify({ form: 'asks', allow: d.toISOString() });
+}
+const TIMER_LIMIT = 2147483647; // the largest delay a browser's setTimeout keeps
+
+test('AN17: an Allow that lapses on the page in view stops that page, once, at the lapse', async () => {
+  const storage = new MemoryStorage();
+  storage.setItem(KEY, allowUntil(T0 + 10_000));
+  const p = await page({ storage, listen: true, timers: true });
+  assert.equal(p.attrs.get('data-analytics-state'), 'on', 'allowed on load');
+  assert.ok(p.delays.length > 0 && p.delays.at(-1)! <= TIMER_LIMIT, 'a timer to the lapse');
+  p.clock.now = T0 + 5_000;
+  p.runTimers();
+  assert.deepEqual(p.stops, [], 'not before the lapse');
+  p.clock.now = T0 + 10_001;
+  p.runTimers();
+  assert.deepEqual(p.stops, [true], 'stopped at the lapse, with the Allow no longer live');
+  assert.equal(p.attrs.get('data-analytics-state'), 'off');
+  p.clock.now = T0 + 20_000;
+  p.runTimers();
+  p.dispatch('document', 'visibilitychange');
+  assert.deepEqual(p.stops, [true], 'once');
+});
+
+test("AN17: the lapse timer stays within the browser's limit, and is set again until the lapse", async () => {
+  const p = await page({ storage: new MemoryStorage(), listen: true, timers: true });
+  assert.equal(p.api().on(), true);
+  assert.equal(p.delays.at(-1), TIMER_LIMIT, 'six months is past the limit, so the limit');
+  p.clock.now = T0 + TIMER_LIMIT;
+  p.runTimers();
+  assert.deepEqual(p.stops, [], 'still allowed');
+  assert.equal(p.delays.at(-1), TIMER_LIMIT, 'set again');
+});
+
+test('AN17: storage cleared in the same tab: the next hide, blur, unload, back or click stops the page, once', async () => {
+  for (const [target, type, event] of [
+    ['document', 'visibilitychange', {}],
+    ['window', 'blur', {}],
+    ['window', 'pagehide', {}],
+    ['window', 'popstate', {}],
+    ['window', 'click', {}],
+  ] as const) {
+    const storage = new MemoryStorage();
+    const p = await page({ storage, listen: true, timers: true });
+    p.api().on();
+    storage.data.clear();
+    p.dispatch(target, type, event);
+    assert.deepEqual(p.stops, [true], `${target} ${type}`);
+    p.dispatch(target, type, event);
+    assert.deepEqual(p.stops, [true], `${target} ${type}: once`);
+    const still = await page({ storage: new MemoryStorage(), listen: true, timers: true });
+    still.api().on();
+    still.dispatch(target, type, event);
+    assert.deepEqual(still.stops, [], `${target} ${type}: while the Allow is live, no stop`);
+  }
+});
+
+test('AN17: what the page listens for: the click before any other click handler', async () => {
+  const p = await page({ storage: new MemoryStorage(), listen: true, timers: true });
+  for (const l of ['document visibilitychange', 'window blur', 'window pagehide', 'window popstate', 'window click (capture)', 'window pageshow']) {
+    assert.ok(p.listening().includes(l), l);
+  }
+});
+
+// --- AN18: another page's answer hides this page's box ---------------------------------------
+//
+// When an answer is kept on another page (another tab, or before this page is restored from
+// the back-forward cache), this page's box hides, so the after-answer line shows only on the
+// page of the press. This page loads nothing because of another page's Allow.
+
+test("AN18: an answer in another tab hides this tab's box; the tab of the press keeps its own", async () => {
+  for (const action of ['on', 'off', 'hide'] as const) {
+    const storage = new MemoryStorage();
+    const a = await page({ storage, listen: true });
+    const b = await page({ storage, listen: true });
+    assert.equal(a.attrs.get('data-analytics-notice'), 'show');
+    b.api()[action]();
+    a.dispatchStorage(KEY);
+    assert.equal(a.attrs.get('data-analytics-notice'), 'none', `${action}: tab A's box hides`);
+    assert.equal(a.loads, 0, `${action}: tab A loads nothing`);
+    b.dispatchStorage(KEY);
+    if (action !== 'hide') assert.equal(b.attrs.get('data-analytics-notice'), 'show', `${action}: tab B keeps its after-answer body`);
+  }
+});
+
+test('AN18: a page restored from the cache after an answer on another page does not show its box', async () => {
+  for (const action of ['on', 'off'] as const) {
+    const storage = new MemoryStorage();
+    const p = await page({ storage, listen: true });
+    const q = await page({ storage, listen: true });
+    q.api()[action]();
+    p.dispatch('window', 'pageshow', { persisted: false });
+    assert.equal(p.attrs.get('data-analytics-notice'), 'show', `${action}: a fresh show is not a restore`);
+    p.dispatch('window', 'pageshow', { persisted: true });
+    assert.equal(p.attrs.get('data-analytics-notice'), 'none', `${action}: restored, the box hides`);
+    assert.equal(p.loads, 0, `${action}: the restored page loads nothing`);
+  }
 });
