@@ -103,6 +103,12 @@ interface Page {
   /** With `timers`: the delays the page asked for, and a run of every timer due by the clock. */
   delays: number[];
   runTimers(): void;
+  /** Code run in the page, as the page's own scripts run it. */
+  run(source: string): unknown;
+  /** With `history`: the calls that reached the page's own `pushState` and `replaceState`. */
+  historyCalls: string[];
+  /** With `tag`: how many calls wait in the vendor's queue (`plausible.q`). */
+  queued(): number;
   cookieTouched: boolean;
 }
 
@@ -119,6 +125,8 @@ async function page(opts: {
   listen?: boolean;
   /** `setTimeout` and `clearTimeout` on the page's clock, as a browser has them. */
   timers?: boolean;
+  /** `history.pushState` and `history.replaceState`, as a browser has them. */
+  history?: boolean;
 }): Promise<Page> {
   const { ANALYTICS_CHOICE_SCRIPT, ANALYTICS_API } = await notice();
   const clock = { now: opts.now ?? T0 };
@@ -171,6 +179,15 @@ async function page(opts: {
       others.push({ target: 'document', type, capture: capture === true, fn });
     };
   }
+  const historyCalls: string[] = [];
+  if (opts.history) {
+    sandbox.history = {
+      pushState: (_s: unknown, _t: unknown, url: unknown) => historyCalls.push(`push ${String(url)}`),
+      replaceState: (_s: unknown, _t: unknown, url: unknown) => historyCalls.push(`replace ${String(url)}`),
+    };
+  }
+  // The tag's stop asks the vendor's queue for a pageview only where the page has `fetch`.
+  if (opts.tag) sandbox.fetch = () => Promise.resolve({ status: 202 });
   if (opts.timers) {
     sandbox.setTimeout = (fn: () => void, ms: number) => {
       delays.push(ms);
@@ -234,6 +251,9 @@ async function page(opts: {
         t.fn();
       }
     },
+    run: (source) => vm.runInContext(source, context),
+    historyCalls,
+    queued: () => ((sandbox.plausible as { q?: unknown[] } | undefined)?.q ?? []).length,
   };
 }
 
@@ -582,4 +602,76 @@ test('AN18: a page restored from the cache after an answer on another page does 
     assert.equal(p.attrs.get('data-analytics-notice'), 'none', `${action}: restored, the box hides`);
     assert.equal(p.loads, 0, `${action}: the restored page loads nothing`);
   }
+});
+
+// --- Fix round 3 (the seat's 7502068060) ----------------------------------------------------
+
+test('AN18: the after-answer line shows only on the page of the latest press, a page that gave an earlier answer included', async () => {
+  for (const [first, then] of [['on', 'off'], ['off', 'on']] as const) {
+    const storage = new MemoryStorage();
+    const a = await page({ storage, listen: true });
+    const b = await page({ storage, listen: true });
+    a.api()[first]();
+    assert.equal(a.attrs.get('data-analytics-notice'), 'show', `${first}: tab A's after-answer body`);
+    b.clock.now = T0 + 1000;
+    b.api()[then]();
+    a.dispatchStorage(KEY);
+    assert.equal(a.attrs.get('data-analytics-notice'), 'none', `${first}, then ${then} in tab B: tab A's box hides`);
+    b.dispatchStorage(KEY);
+    assert.equal(b.attrs.get('data-analytics-notice'), 'show', `${first}, then ${then} in tab B: tab B, the latest press, keeps its own`);
+  }
+});
+
+test("AN17: a navigation the page's own code starts, with no click, after a same-tab clear: the page stops first, and the navigation goes on", async () => {
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const storage = new MemoryStorage();
+    const p = await page({ storage, listen: true, timers: true, history: true });
+    p.api().on();
+    storage.data.clear();
+    p.run(`window.history.${method}({}, '', '/badge')`);
+    assert.deepEqual(p.stops, [true], `${method}: stopped`);
+    assert.deepEqual(p.historyCalls, [`${method === 'pushState' ? 'push' : 'replace'} /badge`], `${method}: the navigation itself goes on`);
+    const still = await page({ storage: new MemoryStorage(), listen: true, timers: true, history: true });
+    still.api().on();
+    still.run(`window.history.${method}({}, '', '/badge')`);
+    assert.deepEqual(still.stops, [], `${method}: while the Allow is live, no stop`);
+    assert.equal(still.historyCalls.length, 1);
+  }
+});
+
+test('AN17: the lapse timer is set again past the largest delay, until the lapse, and stops the page there', async () => {
+  const p = await page({ storage: new MemoryStorage(), listen: true, timers: true });
+  p.api().on();
+  let fired = 0;
+  while (p.stops.length === 0 && fired < 20) {
+    p.clock.now += TIMER_LIMIT;
+    p.runTimers();
+    fired++;
+  }
+  assert.ok(fired > 1, `set again (${fired} timers ran)`);
+  assert.deepEqual(p.stops, [true], 'stopped at the lapse');
+  assert.ok(p.clock.now >= SIX_MONTHS_AFTER_T0, 'and not before it');
+});
+
+test('AN17: a page that was allowed, restored from the cache after another page kept Don\'t allow, is stopped', async () => {
+  const storage = new MemoryStorage();
+  const p = await page({ storage, listen: true, timers: true });
+  p.api().on();
+  const q = await page({ storage, listen: true, timers: true });
+  q.api().off();
+  p.dispatch('window', 'pageshow', { persisted: true });
+  assert.deepEqual(p.stops, [true]);
+});
+
+test('AN17: where storage is refused, no stop is asked of the tag, however often the page is read again', async () => {
+  const p = await page({ tag: true, listen: true, timers: true, history: true });
+  assert.deepEqual(p.api().read(), { usable: false, hidden: false, off: false });
+  const before = p.queued();
+  for (let i = 0; i < 10; i++) p.dispatch('window', 'click');
+  p.dispatch('window', 'blur');
+  p.dispatch('document', 'visibilitychange');
+  p.dispatch('document', 'visibilitychange');
+  p.run("window.history.pushState({}, '', '/badge')");
+  assert.equal(p.queued(), before, 'nothing waits in the queue');
+  assert.deepEqual(p.inserted, []);
 });
