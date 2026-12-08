@@ -108,12 +108,14 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  * 7245138073), analytics then does not load and nothing is sent, so the box is
  * not shown, and the privacy page says why.
  *
- * `read()` never throws. It reports `{usable, hidden, off}`, and `off` is
- * `true` until an Allow is kept; the tag's loader and send gate proceed only on
- * `usable: true` and `off: false`. `answer()` reports "none", "allow" or "deny".
+ * `read()` never throws. It reports `{usable, hidden, off}`. Where storage is
+ * kept, `off` is `true` until an Allow is kept; where storage is refused it
+ * reports `{usable: false, hidden: false, off: false}`. The tag's loader and
+ * send gate proceed only on `usable: true` and `off: false`. `answer()` reports
+ * "none", "allow" or "deny".
  *
  * The attributes it sets on `<html>`:
- *   data-analytics-state    "on" (Allow kept) | "off"
+ *   data-analytics-state    "on" (Allow kept, or storage refused) | "off"
  *   data-analytics-storage  "kept" | "none"
  *   data-analytics-answer   "none" | "allow" | "deny"
  *   data-analytics-notice   "measure" (while its box is read) | "show" | "none"
@@ -129,10 +131,22 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  * fails). After an answer the box stays on that page with its after-answer
  * body until the hide or the next page.
  *
- * ANOTHER TAB. When another tab of this site changes what is kept (the
- * browser's `storage` event), the attributes are read again, and a page that
- * was allowed calls the loader's stop once the Allow is no longer kept, so a
- * Don't allow given in one tab ends the sending of every other open tab.
+ * WHEN AN ALLOW STOPS BEING LIVE. Once an Allow stops being live, nothing more
+ * is sent from any page, the page in view included: a page that was allowed
+ * reads what is kept again, and calls the loader's stop once the Allow is no
+ * longer live. It reads it at the Allow's lapse (a timer, kept within the
+ * largest delay a browser's `setTimeout` keeps, 2147483647 ms, and set again
+ * until the lapse); and at each hide, blur, unload, back or forward, and click
+ * (in the capture phase), through listeners this script sets before the tag's
+ * script loads, so they run before the vendor's own. So it covers the lapse, a
+ * Don't allow in another tab, and this site's storage cleared in this tab.
+ *
+ * ANOTHER PAGE'S ANSWER. When another tab of this site changes what is kept
+ * (the browser's `storage` event), the attributes are read again; if a hide or
+ * an answer is now kept that this page did not give, its box hides, so the
+ * after-answer line shows only on the page of the press. A page restored from
+ * the back-forward cache reads what is kept again and is placed again. A page
+ * loads nothing because of another page's Allow.
  */
 export const ANALYTICS_CHOICE_SCRIPT =
   '(function(){' +
@@ -170,16 +184,30 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'if(!r.width&&!r.height)continue;controls.push({left:r.left,right:r.right,top:r.top+y,bottom:r.bottom+y})}' +
   'root.setAttribute("data-analytics-place",rule({left:b.left,right:b.right,top:b.top,bottom:b.bottom},controls));' +
   'root.setAttribute("data-analytics-notice","show")}' +
+  'var here=false,timer=null;' +
+  'function stop(){try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(e){}}' +
+  'function arm(){if(typeof window.setTimeout!=="function")return;' +
+  'if(timer!==null&&typeof window.clearTimeout==="function")window.clearTimeout(timer);timer=null;' +
+  'var s=store();if(!s)return;var c=null;try{c=current(s)}catch(e){return}if(!c.allow)return;' +
+  'var d=new Date(c.allow);d.setUTCMonth(d.getUTCMonth()+MONTHS);var wait=d.getTime()-Date.now()+1;' +
+  'timer=window.setTimeout(function(){timer=null;recheck(false)},wait>2147483647?2147483647:wait>0?wait:0)}' +
+  'function recheck(other){var was=root.getAttribute("data-analytics-state"),m=state();' +
+  'if(was==="on"&&m.answer!=="allow")stop();' +
+  'if(other&&!here&&(m.hidden||m.answer!=="none"))root.setAttribute("data-analytics-notice","none");' +
+  'arm()}' +
   `window[${JSON.stringify(ANALYTICS_API)}]={read:read,answer:answer,place:place,` +
   'hide:function(){var ok=keep("hidden");root.setAttribute("data-analytics-notice","none");return ok},' +
-  'off:function(){if(!keep("deny"))return false;state();var n=notice();' +
+  'off:function(){if(!keep("deny"))return false;here=true;state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
-  'try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(e){}' +
-  'return true},' +
-  'on:function(){if(!keep("allow"))return false;state();var n=notice();' +
+  'stop();arm();return true},' +
+  'on:function(){if(!keep("allow"))return false;here=true;state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
-  'if(typeof window.__typedstandardsAnalyticsLoad==="function")window.__typedstandardsAnalyticsLoad();return true}};' +
-  'if(typeof window.addEventListener==="function")window.addEventListener("storage",function(e){' +
-  'if(e&&e.key!==KEY&&e.key!==null)return;var was=root.getAttribute("data-analytics-state"),m=state();' +
-  'if(was==="on"&&m.answer!=="allow"){try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(x){}}});' +
-  'place()})()';
+  'if(typeof window.__typedstandardsAnalyticsLoad==="function")window.__typedstandardsAnalyticsLoad();arm();return true}};' +
+  'function watch(){recheck(false)}' +
+  'if(typeof document.addEventListener==="function")document.addEventListener("visibilitychange",watch);' +
+  'if(typeof window.addEventListener==="function"){' +
+  'window.addEventListener("blur",watch);window.addEventListener("pagehide",watch);' +
+  'window.addEventListener("popstate",watch);window.addEventListener("click",watch,true);' +
+  'window.addEventListener("pageshow",function(e){if(e&&e.persisted){recheck(false);place()}});' +
+  'window.addEventListener("storage",function(e){if(e&&e.key!==KEY&&e.key!==null)return;recheck(true)})}' +
+  'place();arm()})()';
