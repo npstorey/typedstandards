@@ -5,27 +5,30 @@ import { usePathname } from "next/navigation";
 import { ANALYTICS_API, noticeWords } from "@/lib/analytics-notice";
 
 /**
- * The analytics notice (IMPL TS-143; NA-2 B, ND-2 A, ND-X-2 A). The layout
- * renders it at the top of `<main>`, only when the tag renders. It is in the
- * served markup with both of its states, and shows nothing until the page's
- * analytics script (`ANALYTICS_CHOICE_SCRIPT`) has read this browser's memory
- * and set its state and place on `<html>`; `globals.css` shows the state and
- * the place from those attributes. So the notice takes its place before the
- * page is first painted, and a hidden notice never flashes.
+ * The analytics notice (IMPL TS-143; ND-2 A, ND-X-2 A; the asking box of Sprint
+ * TS-INDEX, K1 = B). The layout renders it at the top of `<main>`, only when the
+ * tag renders. It is in the served markup with each of its bodies, and shows
+ * nothing until the page's analytics script (`ANALYTICS_CHOICE_SCRIPT`) has read
+ * this browser's memory and set its answer and place on `<html>`; `globals.css`
+ * shows the body for the answer and the place from those attributes. So the
+ * notice takes its place before the page is first painted, and a hidden notice
+ * never flashes.
  *
- * Its buttons call that script: "Turn analytics off" keeps the off and turns
- * the notice to its off state (S60, W1); "Hide this message" keeps the hide.
- * The off button shows only while analytics is on, and only where the browser
- * can keep the off.
+ * It asks. "Allow analytics" keeps the Allow and loads the tag; "Don't allow
+ * analytics" keeps that answer and stops the page in view. After either, the box
+ * stays on that page and says which answer was chosen, until the hide or the
+ * next page, and focus moves to "Hide this message", which keeps the hide. Each
+ * element carries the id of the ruled entry it serves (`data-statement`).
  *
  * A NAVIGATION THAT OPENS A NEW PAGE without a reload re-runs the place before
- * the new page paints, so the rule is read for each page. An address change
- * that opens no new page (the verifier writes its result's address with
- * `replaceState`) does not: the page's root element is the same node, and
- * moving the notice then would move what the reader sees.
+ * the new page paints, so the rule is read for each page, and a box that was
+ * answered is not shown there. An address change that opens no new page (the
+ * verifier writes its result's address with `replaceState`) does not: the
+ * page's root element is the same node, and moving the notice then would move
+ * what the reader sees.
  */
 
-type AnalyticsApi = { hide(): boolean; off(): boolean; place(): void };
+type AnalyticsApi = { hide(): boolean; off(): boolean; on(): boolean; place(): void };
 
 function api(): AnalyticsApi | undefined {
   return (window as unknown as Record<string, AnalyticsApi | undefined>)[ANALYTICS_API];
@@ -56,46 +59,76 @@ export function AnalyticsNotice({ holder }: { holder: string }) {
   return (
     <aside id="analytics-notice" className="analytics-notice" aria-labelledby="analytics-notice-heading">
       <div className="analytics-notice-card">
-        <h2 id="analytics-notice-heading" className="font-display text-base font-semibold tracking-tight">
-          {words.heading}
+        <h2
+          id="analytics-notice-heading"
+          data-statement="notice-heading"
+          className="font-display text-base font-semibold tracking-tight"
+        >
+          {words["notice-heading"]}
         </h2>
         <div aria-live="polite">
-          <div className="analytics-when-on">
-            {words.telling.map((sentence) => (
-              <p key={sentence} className="mt-2">
-                {sentence}
-              </p>
-            ))}
-          </div>
-          <div className="analytics-when-off">
-            {words.off.map((sentence) => (
-              <p key={sentence} className="mt-2">
-                {sentence}
-              </p>
-            ))}
-          </div>
+          <p data-statement="notice-question" className="mt-2 analytics-if-none">
+            {words["notice-question"]}
+          </p>
+          <p data-statement="notice-verify-line-asked" className="mt-2 analytics-if-none">
+            {words["notice-verify-line-asked"]}
+          </p>
+          <p data-statement="notice-way-back" className="mt-2 analytics-if-none">
+            {words["notice-way-back"]}
+          </p>
+          <p data-statement="notice-allowed" className="mt-2 analytics-if-allow">
+            {words["notice-allowed"]}
+          </p>
+          <p data-statement="notice-verify-line-allowed" className="mt-2 analytics-if-allow">
+            {words["notice-verify-line-allowed"]}
+          </p>
+          <p data-statement="notice-not-allowed" className="mt-2 analytics-if-deny">
+            {words["notice-not-allowed"]}
+          </p>
+          <p data-statement="notice-way-back-after" className="mt-2 analytics-if-answered">
+            {words["notice-way-back-after"]}
+          </p>
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2 analytics-if-none">
           <button
             type="button"
-            className={`${BUTTON} analytics-when-on analytics-needs-storage`}
+            data-statement="notice-allow"
+            className={`${BUTTON} analytics-if-none`}
+            onClick={() => {
+              if (api()?.on()) hideButton.current?.focus();
+            }}
+          >
+            {words["notice-allow"]}
+          </button>
+          <button
+            type="button"
+            data-statement="notice-dont-allow"
+            className={`${BUTTON} analytics-if-none`}
             onClick={() => {
               if (api()?.off()) hideButton.current?.focus();
             }}
           >
-            {words.turnOff}
-          </button>
-          <button type="button" className={BUTTON} ref={hideButton} onClick={() => api()?.hide()}>
-            {words.hide}
+            {words["notice-dont-allow"]}
           </button>
         </div>
-        {/* After the off, the link opens the privacy page at the control that turns
-            analytics back on (the words check, note on W1). */}
-        <a href="/privacy" className={`${LINK} analytics-when-on`}>
-          {words.privacyLink}
-        </a>
-        <a href="/privacy#analytics" className={`${LINK} analytics-when-off`}>
-          {words.privacyLink}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-statement="notice-hide"
+            className={BUTTON}
+            ref={hideButton}
+            onClick={() => api()?.hide()}
+          >
+            {words["notice-hide"]}
+          </button>
+          <span data-statement="notice-hide-means" className="analytics-if-none">
+            {words["notice-hide-means"]}
+          </span>
+        </div>
+        {/* In every state, the link opens the privacy page at its analytics section,
+            where the control changes the answer (C4 = A). */}
+        <a href="/privacy#analytics" data-statement="notice-privacy-link" className={LINK}>
+          {words["notice-privacy-link"]}
         </a>
       </div>
     </aside>

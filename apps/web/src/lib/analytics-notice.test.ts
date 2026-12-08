@@ -76,57 +76,60 @@ const PLAUSIBLE = resolveAnalytics({ NEXT_PUBLIC_ANALYTICS_SERVICE: 'plausible',
 test('the notice says what the ruled rows say, for Plausible', async () => {
   const { noticeWords, holderOf } = await notice();
   assert.equal(holderOf({ service: 'plausible' }), 'Plausible');
-  const words = noticeWords('Plausible');
-  assert.equal(words.heading, 'Site analytics'); // S145[1]
-  assert.deepEqual(words.telling, [
-    // S49[1]
-    'Your browser sends the address of each page you visit on this site to Plausible, an analytics service.',
-    // S49's correction for this site (premises report, section 2), in the words check's rewrite
-    "A verify page's address is sent without what you verify.",
-  ]);
-  assert.equal(words.turnOff, 'Turn analytics off'); // S59[1]
-  assert.equal(words.hide, 'Hide this message'); // S53[1]
-  assert.equal(words.privacyLink, 'Full privacy page'); // the owner's words, in S52[1]'s place
-  assert.deepEqual(words.off, [
-    // S60[1]
-    'Analytics is off in this browser. Nothing is sent to Plausible from the next page you open.',
-    // W1, in S58's place: passed by the words check
-    'You can change this on the privacy page.',
-  ]);
+  // The asking box's words, by the id of each ruled entry (typedstandards#188: N1 to N5 and K1-W, all A).
+  assert.deepEqual(noticeWords('Plausible'), {
+    'notice-heading': 'Site analytics',
+    'notice-question': 'May your browser send the address of each page you visit on this site to Plausible, an analytics service that counts visits?',
+    'notice-verify-line-asked': "If you allow analytics, a verify page's address is sent without what you verify.",
+    'notice-way-back': 'You can change your answer on the privacy page.',
+    'notice-allow': 'Allow analytics',
+    'notice-dont-allow': "Don't allow analytics",
+    'notice-hide': 'Hide this message',
+    'notice-hide-means': 'If you hide this message or do not answer, nothing is sent to Plausible.',
+    'notice-privacy-link': 'Full privacy page',
+    'notice-allowed': 'You chose “Allow analytics”. Your browser will send the address of each page you visit on this site to Plausible.',
+    'notice-verify-line-allowed': "A verify page's address is sent without what you verify.",
+    'notice-not-allowed': "You chose “Don't allow analytics”. Nothing is sent to Plausible.",
+    'notice-way-back-after': 'You can change this on the privacy page.',
+  });
 });
 
-test("the privacy page's control says what W2 and S60 say", async () => {
+test("the privacy page's control says what N4 and N5 say", async () => {
   const { choiceWords } = await notice();
   assert.deepEqual(choiceWords('Plausible'), {
-    on: 'Analytics is on in this browser.', // W2
-    off: 'Analytics is off in this browser. Nothing is sent to Plausible from the next page you open.', // S60[1]
-    turnOff: 'Turn analytics off', // S59[1]
-    turnOn: 'Turn analytics on', // W3's button
+    'privacy-choice-unanswered': 'You have not answered, so nothing is sent to Plausible.',
+    'privacy-choice-allowed': 'Analytics is allowed in this browser.',
+    'privacy-choice-not-allowed': 'Analytics is not allowed in this browser. Nothing is sent to Plausible.',
+    'privacy-choice-allow': 'Allow analytics',
+    'privacy-choice-dont-allow': "Don't allow analytics",
   });
 });
 
 // --- The notice's markup -----------------------------------------------------------
 
-test('the notice: its heading names it, and it tells, with the off, the hide and the link', async () => {
+test('the notice: its heading names it, and it asks, with Allow, Don\'t allow, the hide and the link', async () => {
   const AnalyticsNotice = await component(NOTICE_COMPONENT, 'AnalyticsNotice');
   const html = markup(createElement(AnalyticsNotice, { holder: 'Plausible' }));
   assert.match(html, /^<aside id="analytics-notice" class="analytics-notice" aria-labelledby="analytics-notice-heading">/);
   assert.match(html, /<h2 id="analytics-notice-heading"[^>]*>Site analytics<\/h2>/);
-  const on = html.slice(html.indexOf('analytics-when-on'), html.indexOf('analytics-when-off'));
-  assert.match(on, /Your browser sends the address of each page you visit on this site to Plausible, an analytics service\./);
-  assert.match(on, /A verify page&#x27;s address is sent without what you verify\./);
-  assert.match(html, /class="analytics-when-off"[^>]*>[\s\S]*Analytics is off in this browser\. Nothing is sent to Plausible from the next page you open\./);
-  assert.match(html, /You can change this on the privacy page\./);
-  // The two buttons, in one style, the off first (S59 "beside Hide this message and in its style").
-  const buttons = [...html.matchAll(/<button type="button" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
-  assert.deepEqual(buttons.map((b) => b[2]), ['Turn analytics off', 'Hide this message']);
+  assert.match(html, /class="[^"]*analytics-if-none">May your browser send the address of each page you visit on this site to Plausible, an analytics service that counts visits\?/);
+  assert.match(html, /class="[^"]*analytics-if-none">If you allow analytics, a verify page&#x27;s address is sent without what you verify\./);
+  assert.match(html, /class="[^"]*analytics-if-allow">You chose “Allow analytics”\. Your browser will send the address of each page you visit on this site to Plausible\./);
+  assert.match(html, /class="[^"]*analytics-if-deny">You chose “Don&#x27;t allow analytics”\. Nothing is sent to Plausible\./);
+  assert.match(html, /class="[^"]*analytics-if-answered">You can change this on the privacy page\./);
+  // Three buttons, in one style: Allow and Don't allow before an answer, the hide in every state.
+  const buttons = [...html.matchAll(/<button type="button" data-statement="[^"]*" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
+  assert.deepEqual(buttons.map((b) => b[2]), ['Allow analytics', 'Don&#x27;t allow analytics', 'Hide this message']);
   const style = (cls: string) => cls.split(' ').filter((c) => !c.startsWith('analytics-')).join(' ');
-  assert.equal(style(buttons[0][1]), style(buttons[1][1]), 'the same style');
-  assert.match(buttons[0][1], /analytics-when-on/, 'the off shows only while analytics is on');
-  assert.match(buttons[0][1], /analytics-needs-storage/, 'and only where the off can be kept');
-  assert.match(html, /<a href="\/privacy" class="[^"]*analytics-when-on"[^>]*>Full privacy page<\/a>/);
-  // After the off, the link opens the page at the control (the words check, note on W1).
-  assert.match(html, /<a href="\/privacy#analytics" class="[^"]*analytics-when-off"[^>]*>Full privacy page<\/a>/);
+  assert.equal(style(buttons[0][1]), style(buttons[2][1]), 'the same style');
+  assert.equal(style(buttons[1][1]), style(buttons[2][1]), 'the same style');
+  assert.match(buttons[0][1], /analytics-if-none/, 'Allow shows only before an answer');
+  assert.match(buttons[1][1], /analytics-if-none/, "and Don't allow");
+  assert.doesNotMatch(buttons[2][1], /analytics-/, 'the hide shows in every state');
+  // In every state, the link opens the page at its analytics section (C4 = A).
+  const links = [...html.matchAll(/<a href="([^"]*)" data-statement="notice-privacy-link" class="([^"]*)"[^>]*>Full privacy page<\/a>/g)];
+  assert.deepEqual(links.map((l) => l[1]), ['/privacy#analytics']);
+  assert.doesNotMatch(links[0][2], /analytics-/, 'shown in every state');
   assert.doesNotMatch(html, /cookie/i);
 });
 
@@ -295,8 +298,9 @@ test('the memory: the key, the period, and nothing in a cookie', async () => {
   assert.equal(p.api().off(), true);
   assert.deepEqual([...storage.data.keys()], ['typedstandards-analytics'], 'one key, the probe removed');
   assert.deepEqual(JSON.parse(storage.data.get('typedstandards-analytics') as string), {
+    form: 'asks',
     hidden: '2026-11-27T12:00:00.000Z',
-    off: '2026-11-27T12:00:00.000Z',
+    deny: '2026-11-27T12:00:00.000Z',
   });
   assert.equal(p.cookieTouched, false);
 });
@@ -304,7 +308,7 @@ test('the memory: the key, the period, and nothing in a cookie', async () => {
 test('the hide is kept six months, then forgotten', async () => {
   const storage = new MemoryStorage();
   const p = await page({ storage });
-  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: false });
+  assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true });
   p.api().hide();
   assert.equal(p.attrs.get('data-analytics-notice'), 'none', 'hidden at once');
   p.clock.now = SIX_MONTHS_AFTER_T0 - 1;
@@ -322,16 +326,16 @@ test('the off is kept six months, then forgotten, and the hide keeps its own dat
   p.clock.now = T0 + 3 * MONTH;
   p.api().hide();
   p.clock.now = SIX_MONTHS_AFTER_T0;
-  assert.deepEqual(p.api().read(), { usable: true, hidden: true, off: false });
-  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('typedstandards-analytics') as string)), ['hidden']);
+  assert.deepEqual(p.api().read(), { usable: true, hidden: true, off: true });
+  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('typedstandards-analytics') as string)), ['form', 'hidden']);
 });
 
 test('per host: what one host keeps, another does not read', async () => {
   const here = new MemoryStorage();
   const elsewhere = new MemoryStorage();
-  (await page({ storage: here })).api().off();
-  assert.equal((await page({ storage: elsewhere })).api().read().off, false);
-  assert.equal((await page({ storage: here })).api().read().off, true);
+  (await page({ storage: here })).api().on();
+  assert.equal((await page({ storage: elsewhere })).api().read().off, true);
+  assert.equal((await page({ storage: here })).api().read().off, false);
 });
 
 test('the off can be undone, and turning it on loads the tag at once', async () => {
@@ -342,7 +346,7 @@ test('the off can be undone, and turning it on loads the tag at once', async () 
   assert.equal(p.api().read().off, false);
   assert.equal(p.attrs.get('data-analytics-state'), 'on');
   assert.equal(p.loads, 1);
-  assert.equal(storage.data.has('typedstandards-analytics'), false, 'nothing left to keep');
+  assert.deepEqual(JSON.parse(storage.data.get('typedstandards-analytics') as string), { form: 'asks', allow: '2026-11-27T12:00:00.000Z' }, 'the Allow is kept, in place of the answer before it');
 });
 
 // The owner's B (the seat's ruling 7245138073): where the browser refuses this site's
@@ -398,7 +402,7 @@ test('stored values that are not ours are read as nothing', async () => {
     const storage = new MemoryStorage();
     storage.setItem('typedstandards-analytics', value);
     const p = await page({ storage });
-    assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: false }, value);
+    assert.deepEqual(p.api().read(), { usable: true, hidden: false, off: true }, value);
   }
 });
 
@@ -480,7 +484,7 @@ test('/privacy with the tag: the storage statement says what is kept, where, and
   const statement = html.slice(at, html.indexOf('</p>', at));
   assert.match(
     statement,
-    /This site sets no cookies\. It remembers that you hid its message, and that you turned analytics off if you did\. It keeps both in your browser&#x27;s storage for this site, under the name <code class="font-mono">typedstandards-analytics<\/code>, and uses them for\s+six months\./,
+    /This site sets no cookies\. It remembers whether you hid its message, and your\s+answer about analytics if you gave one\. It keeps both in your browser&#x27;s\s+storage for this site, under the name <code class="font-mono">typedstandards-analytics<\/code>, and uses them for\s+six months\./,
   );
   assert.doesNotMatch(statement, /stores nothing in your browser/);
   assert.match(html, /data-statement="storage" class="analytics-with-storage"/);
@@ -502,21 +506,21 @@ test('/privacy without the tag: the storage statement is unchanged', () => {
   assert.doesNotMatch(html, /analytics-choice/);
 });
 
-test('/privacy with the tag: the way back, after the way to object (W2, W3, W5)', async () => {
+test('/privacy with the tag: the way back, after the way to object (N4, N5)', async () => {
   const html = markup(createElement(PrivacyStatement, { analytics: PLAUSIBLE }));
-  // W5 in the words check's rewrite, two whole forms: the one naming the control shows only
-  // where the browser keeps the off (and so shows the control); the other, today's, elsewhere.
+  // N4, two whole forms: the one naming the control shows only where the browser keeps
+  // the answer (and so shows the control); the other, as built, elsewhere.
   const objection = html.slice(html.indexOf('data-statement="analytics-objection"'));
   assert.match(
     objection,
-    /^data-statement="analytics-objection" class="analytics-with-storage">To object, turn analytics off below\. You can also use an ad blocker or\s+other content blocker that blocks/,
+    /^data-statement="analytics-objection" class="analytics-with-storage">To object, do not allow analytics\. If you allowed it, you can change your\s+answer below\. You can also use an ad blocker or other content blocker that\s+blocks/,
   );
-  // Under B (7245138073) today's sentence shows only without JavaScript; a browser that
-  // refuses storage has a form of its own (below).
+  // Without JavaScript the sentence C6 ruled shows (7496138899); a browser that refuses
+  // storage has a form of its own (below).
   const plain = html.slice(html.indexOf('data-statement="analytics-objection-no-storage"'));
   assert.match(
     plain,
-    /^data-statement="analytics-objection-no-storage" class="analytics-without-script">To object, use an ad blocker or other content blocker that blocks/,
+    /^data-statement="analytics-objection-no-storage" class="analytics-without-script">Without JavaScript, this site cannot ask, so Plausible&#x27;s script does not\s+load and nothing is sent to <code class="font-mono">plausible\.io<\/code>\./,
   );
   const css = source('app/globals.css');
   assert.match(css, /\.analytics-with-storage,\s*html\[data-analytics-storage="kept"\] \.analytics-without-storage \{\s*display: none;/);
@@ -524,15 +528,16 @@ test('/privacy with the tag: the way back, after the way to object (W2, W3, W5)'
   const choice = html.indexOf('data-statement="analytics-choice"');
   assert.ok(choice > html.indexOf('data-statement="analytics-objection-no-storage"'), 'after the way to object');
   const block = html.slice(choice, html.indexOf('</section>', choice));
-  assert.match(block, /class="analytics-when-on"[^>]*>Analytics is on in this browser\./);
-  assert.match(block, /class="analytics-when-off"[^>]*>Analytics is off in this browser\. Nothing is sent to Plausible from the next page you open\./);
-  const buttons = [...block.matchAll(/<button type="button" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
-  assert.deepEqual(buttons.map((b) => b[2]), ['Turn analytics off', 'Turn analytics on']);
-  assert.match(buttons[0][1], /analytics-when-on/);
-  assert.match(buttons[1][1], /analytics-when-off/);
+  assert.match(block, /class="analytics-if-none"[^>]*>You have not answered, so nothing is sent to Plausible\./);
+  assert.match(block, /class="analytics-if-allow"[^>]*>Analytics is allowed in this browser\./);
+  assert.match(block, /class="analytics-if-deny"[^>]*>Analytics is not allowed in this browser\. Nothing is sent to Plausible\./);
+  const buttons = [...block.matchAll(/<button type="button" data-statement="[^"]*" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
+  assert.deepEqual(buttons.map((b) => b[2]), ['Allow analytics', 'Don&#x27;t allow analytics']);
+  assert.match(buttons[0][1], /analytics-unless-allow/);
+  assert.match(buttons[1][1], /analytics-unless-deny/);
 
   const AnalyticsChoice = await component(CHOICE_COMPONENT, 'AnalyticsChoice');
-  assert.ok(markup(createElement(AnalyticsChoice, { holder: 'Plausible' })).includes('Turn analytics on'));
+  assert.ok(markup(createElement(AnalyticsChoice, { holder: 'Plausible' })).includes('Allow analytics'));
 });
 
 // The owner's B (the seat's ruling 7245138073, after the seat's read 7228204844). Three
@@ -551,13 +556,13 @@ test('/privacy in a browser that refuses storage: analytics does not load here, 
   assert.equal(
     paragraph('analytics-refused'),
     'data-statement="analytics-refused" class="analytics-storage-refused">' +
-      'This site counts visits with Plausible Analytics only where your browser can keep a choice to turn analytics off. ' +
-      "This browser does not keep this site&#x27;s storage, so analytics does not load here, and nothing is sent to Plausible.",
+      'This site counts visits with Plausible Analytics only where your browser can keep your answer about analytics. ' +
+      "This browser does not keep this site&#x27;s storage, so this site does not ask, analytics does not load here, and nothing is sent to Plausible.",
   );
   assert.equal(
     paragraph('analytics-objection-refused'),
     'data-statement="analytics-objection-refused" class="analytics-storage-refused">' +
-      'In a browser that keeps this site&#x27;s storage, this page shows a button that turns analytics off in that browser. ' +
+      'In a browser that keeps this site&#x27;s storage, this site asks before analytics loads, and you can change the answer on this page. ' +
       'You can also block <code class="font-mono">plausible.io</code> with an ad blocker or other content blocker.',
   );
   assert.doesNotMatch(paragraph('analytics-objection-refused'), /excluding-localstorage/, 'finding 2: no flag kept in the refused storage');

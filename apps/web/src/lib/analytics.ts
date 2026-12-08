@@ -137,8 +137,8 @@ export const PLAUSIBLE_QUEUE =
  *     same-host referrer that is not a verify address, is left as it is.
  *   - An event sent from a verify page carries no properties: the vendor's
  *     outbound-link and file-download events put the link's address in
- *     `p.url` (`tracker/src/custom-events.js:92-107`), and the vendor's site
- *     settings, not this code, turn them on.
+ *     `p.url` (`tracker/src/custom-events.js:92-107`), and the initializer
+ *     turns them off (`PLAUSIBLE_INIT`).
  *   - A page address that does not parse drops the event; a referrer that does
  *     not parse is dropped.
  * Every other payload field, and every other page's address, is left as the
@@ -174,16 +174,23 @@ export const PLAUSIBLE_REDACT =
  * every pageview and named event at once: on the page in view, and on a page
  * opened without a reload, where the vendor's script is already loaded. The
  * vendor's `engagement` events do not pass through it; the loader's stop, below,
- * ends them (IMPL TS-143b). Without the page's script (a build with no notice)
- * every event goes to the redaction, as built.
+ * ends them (IMPL TS-143b). Without the page's script, or when reading the
+ * choice fails in any way (no `read`, a `read` that throws, or an answer whose
+ * `usable` is not `true` or whose `off` is not `false`), every event is dropped.
  */
 export const PLAUSIBLE_GATE =
-  'function(payload){var a=window.__typedstandardsAnalytics;' +
-  'if(a){var m=a.read();if(m.off||!m.usable)return null}' +
+  'function(payload){var a=window.__typedstandardsAnalytics,m=null;' +
+  'try{m=a&&typeof a.read==="function"?a.read():null}catch(e){m=null}' +
+  'if(!m||typeof m!=="object"||m.usable!==true||m.off!==false)return null;' +
   `return(${PLAUSIBLE_REDACT})(payload)}`;
 
-/** The inline initializer: the vendor's first line, then `plausible.init` with the gate. */
-export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE}})`;
+/**
+ * The inline initializer: the vendor's first line, then `plausible.init` with the gate,
+ * and with the outbound-link, file-download and form-submission events off (C8).
+ * A kind the service's settings turn on later, beyond these three, is sent
+ * until the privacy page's words or this code catch up.
+ */
+export const PLAUSIBLE_INIT = `${PLAUSIBLE_QUEUE}\nplausible.init({transformRequest:${PLAUSIBLE_GATE},outboundLinks:false,fileDownloads:false,formSubmissions:false})`;
 
 /**
  * The vendor's event endpoint: its script POSTs every event here, through the
@@ -199,9 +206,10 @@ export const PLAUSIBLE_ENDPOINT = 'https://plausible.io/api/event';
  * (S60[1]). It asks the page's analytics script whether the off is kept, or
  * whether this browser refuses the site's storage (B), and inserts the vendor's
  * script, `async`, once, unless either holds; it asks each time it is called,
- * so no caller can load the script while either holds. It leaves itself at
- * `window.__typedstandardsAnalyticsLoad`, which the privacy page's "Turn
- * analytics on" calls. The address is written as a JSON string with `<`
+ * so no caller can load the script while either holds. Without the page's
+ * script, or when reading the choice fails in any way, it inserts nothing. It
+ * leaves itself at `window.__typedstandardsAnalyticsLoad`, which the privacy
+ * page's "Allow analytics" calls. The address is written as a JSON string with `<`
  * escaped, so no script key can close the element.
  *
  * THE STOP (IMPL TS-143b; the seat's ruling 7258719073, "the off should stop
@@ -226,7 +234,9 @@ export const PLAUSIBLE_ENDPOINT = 'https://plausible.io/api/event';
 export function plausibleLoader(id: string): string {
   return (
     `(function(){var src=${JSON.stringify(plausibleScriptSrc(id)).replace(/</g, '\\u003c')};` +
-    'function load(){var a=window.__typedstandardsAnalytics;if(a){var m=a.read();if(m.off||!m.usable)return}' +
+    'function load(){var a=window.__typedstandardsAnalytics,m=null;' +
+    'try{m=a&&typeof a.read==="function"?a.read():null}catch(e){m=null}' +
+    'if(!m||typeof m!=="object"||m.usable!==true||m.off!==false)return;' +
     'if(document.getElementById("plausible-script"))return;' +
     'var s=document.createElement("script");s.id="plausible-script";s.async=true;s.src=src;' +
     'document.head.appendChild(s)}' +

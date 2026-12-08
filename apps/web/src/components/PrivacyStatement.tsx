@@ -62,26 +62,24 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
           is shortened, what Plausible receives) does not. */}
       <p data-statement="analytics-refused" className="analytics-storage-refused">
         This site counts visits with Plausible Analytics only where your browser
-        can keep a choice to turn analytics off. This browser does not keep this
-        site&apos;s storage, so analytics does not load here, and nothing is sent
-        to Plausible.
+        can keep your answer about analytics. This browser does not keep this
+        site&apos;s storage, so this site does not ask, analytics does not load
+        here, and nothing is sent to Plausible.
       </p>
       <p data-statement="analytics-what" className="analytics-unless-refused">
-        This site counts visits with Plausible Analytics. Your browser loads
-        Plausible&apos;s script from <code className="font-mono">plausible.io</code>.
+        This site counts visits with Plausible Analytics only if you allow it. If
+        you allow analytics, your browser loads Plausible&apos;s script from{" "}
+        <code className="font-mono">plausible.io</code>.
         For each page you view, the script sends Plausible the page&apos;s address,
         the address of the page that linked you to it, and how long you spent on
-        the page and how far you scrolled. Depending on this site&apos;s settings
-        with Plausible, a click on a link to another site, or on a file download,
-        also sends that link&apos;s address.
+        the page and how far you scrolled.
       </p>
       <p data-statement="analytics-redaction" className="analytics-unless-refused">
         Before anything is sent, the script removes what you verify. The address
         of a verify page is sent as <code className="font-mono">/verify</code>, or
         as <code className="font-mono">/verify/[record]</code> for a record&apos;s
         own page, with nothing after it. The address of the page that linked you
-        is shortened the same way when it is a verify page on this site. A click
-        on a link from a verify page is sent without the link&apos;s address.
+        is shortened the same way when it is a verify page on this site.
       </p>
       {dashboardUrl && (
         <p data-statement="analytics-dashboard">
@@ -102,16 +100,16 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         read {PLAUSIBLE_READ_DATE}).
       </p>
       {/* Three whole forms, one per state, which globals.css picks: where this
-          browser keeps the off, the control below is the first way to object (the
-          words check, string 5); where it refuses storage, nothing is sent here and
+          browser keeps the answer, the control below is the way to change it (N4);
+          where it refuses storage, this site does not ask, nothing is sent here and
           the way to object is for another browser, naming no flag kept in this
           storage (B; the seat's read 7228204844, finding 2); without JavaScript,
-          today's sentence. */}
+          the sentence that says this site cannot ask there (C6). */}
       <p data-statement="analytics-objection" className="analytics-with-storage">
-        To object, turn analytics off below. You can also use an ad blocker or
-        other content blocker that blocks{" "}
-        <code className="font-mono">plausible.io</code>, or set the browser flag
-        Plausible describes at{" "}
+        To object, do not allow analytics. If you allowed it, you can change your
+        answer below. You can also use an ad blocker or other content blocker that
+        blocks <code className="font-mono">plausible.io</code>, or set the browser
+        flag Plausible describes at{" "}
         <External href="https://plausible.io/docs/excluding-localstorage">
           plausible.io/docs/excluding-localstorage
         </External>
@@ -119,20 +117,14 @@ function PlausibleSection({ dashboardUrl, holder }: { dashboardUrl: string | und
         to <code className="font-mono">plausible.io</code>.
       </p>
       <p data-statement="analytics-objection-refused" className="analytics-storage-refused">
-        In a browser that keeps this site&apos;s storage, this page shows a button
-        that turns analytics off in that browser. You can also block{" "}
-        <code className="font-mono">plausible.io</code> with an ad blocker or other
-        content blocker.
+        In a browser that keeps this site&apos;s storage, this site asks before
+        analytics loads, and you can change the answer on this page. You can also
+        block <code className="font-mono">plausible.io</code> with an ad blocker or
+        other content blocker.
       </p>
       <p data-statement="analytics-objection-no-storage" className="analytics-without-script">
-        To object, use an ad blocker or other content blocker that blocks{" "}
-        <code className="font-mono">plausible.io</code>, or set the browser flag
-        Plausible describes at{" "}
-        <External href="https://plausible.io/docs/excluding-localstorage">
-          plausible.io/docs/excluding-localstorage
-        </External>
-        . If your browser does not load Plausible&apos;s script, nothing is sent
-        to <code className="font-mono">plausible.io</code>.
+        Without JavaScript, this site cannot ask, so Plausible&apos;s script does not
+        load and nothing is sent to <code className="font-mono">plausible.io</code>.
       </p>
       <AnalyticsChoice holder={holder} />
     </Section>
@@ -149,8 +141,8 @@ function StorageWithAnalytics() {
   return (
     <>
       <p data-statement="storage" className="analytics-with-storage">
-        This site sets no cookies. It remembers that you hid its message, and that
-        you turned analytics off if you did. It keeps both in your browser&apos;s
+        This site sets no cookies. It remembers whether you hid its message, and your
+        answer about analytics if you gave one. It keeps both in your browser&apos;s
         storage for this site, under the name{" "}
         <code className="font-mono">{ANALYTICS_MEMORY_KEY}</code>, and uses them for
         six months.
@@ -177,7 +169,7 @@ function longDay(day: string): string {
  * where this build counts (`privacy-last-changed`, W0-23 = B): the UTC day the
  * pull request that last changed `/privacy` merges.
  */
-export const PRIVACY_LAST_CHANGED = "2026-12-04";
+export const PRIVACY_LAST_CHANGED = "2026-12-08";
 
 /**
  * typedstandards#143's note on the lookup count, which the footer and the verify
