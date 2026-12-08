@@ -136,17 +136,22 @@ const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([
  * reads what is kept again, and calls the loader's stop once the Allow is no
  * longer live. It reads it at the Allow's lapse (a timer, kept within the
  * largest delay a browser's `setTimeout` keeps, 2147483647 ms, and set again
- * until the lapse); and at each hide, blur, unload, back or forward, and click
- * (in the capture phase), through listeners this script sets before the tag's
- * script loads, so they run before the vendor's own. So it covers the lapse, a
- * Don't allow in another tab, and this site's storage cleared in this tab.
+ * until the lapse); at each hide, blur, unload, back or forward, and click (in
+ * the capture phase), through listeners this script sets before the tag's
+ * script loads, so they run before the vendor's own; and at each
+ * `history.pushState` and `history.replaceState`, which this script wraps
+ * before the tag's script loads, so a navigation the page's own code starts
+ * reads it first (the vendor's wrapper, set later, calls through before it
+ * counts the new page). So it covers the lapse, a Don't allow in another tab,
+ * and this site's storage cleared in this tab. Where storage is refused it
+ * asks nothing of the stop: nothing loads there.
  *
  * ANOTHER PAGE'S ANSWER. When another tab of this site changes what is kept
- * (the browser's `storage` event), the attributes are read again; if a hide or
- * an answer is now kept that this page did not give, its box hides, so the
- * after-answer line shows only on the page of the press. A page restored from
- * the back-forward cache reads what is kept again and is placed again. A page
- * loads nothing because of another page's Allow.
+ * (the browser's `storage` event), the attributes are read again; if the
+ * latest hide or answer kept is not the one this page gave, its box hides, so
+ * the after-answer line shows only on the page of the latest press. A page
+ * restored from the back-forward cache reads what is kept again and is placed
+ * again. A page loads nothing because of another page's Allow.
  */
 export const ANALYTICS_CHOICE_SCRIPT =
   '(function(){' +
@@ -184,7 +189,9 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'if(!r.width&&!r.height)continue;controls.push({left:r.left,right:r.right,top:r.top+y,bottom:r.bottom+y})}' +
   'root.setAttribute("data-analytics-place",rule({left:b.left,right:b.right,top:b.top,bottom:b.bottom},controls));' +
   'root.setAttribute("data-analytics-notice","show")}' +
-  'var here=false,timer=null;' +
+  'var mine=null,timer=null;' +
+  'function latest(c){var l=c.hidden||null;if(c.allow&&(l===null||c.allow>l))l=c.allow;if(c.deny&&(l===null||c.deny>l))l=c.deny;return l}' +
+  'function kept(){var s=store();if(!s)return null;try{return latest(current(s))}catch(e){return null}}' +
   'function stop(){try{if(typeof window.__typedstandardsAnalyticsStop==="function")window.__typedstandardsAnalyticsStop()}catch(e){}}' +
   'function arm(){if(typeof window.setTimeout!=="function")return;' +
   'if(timer!==null&&typeof window.clearTimeout==="function")window.clearTimeout(timer);timer=null;' +
@@ -192,15 +199,15 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'var d=new Date(c.allow);d.setUTCMonth(d.getUTCMonth()+MONTHS);var wait=d.getTime()-Date.now()+1;' +
   'timer=window.setTimeout(function(){timer=null;recheck(false)},wait>2147483647?2147483647:wait>0?wait:0)}' +
   'function recheck(other){var was=root.getAttribute("data-analytics-state"),m=state();' +
-  'if(was==="on"&&m.answer!=="allow")stop();' +
-  'if(other&&!here&&(m.hidden||m.answer!=="none"))root.setAttribute("data-analytics-notice","none");' +
+  'if(was==="on"&&m.usable&&m.answer!=="allow")stop();' +
+  'if(other){var l=kept();if(l!==null&&l!==mine)root.setAttribute("data-analytics-notice","none")}' +
   'arm()}' +
   `window[${JSON.stringify(ANALYTICS_API)}]={read:read,answer:answer,place:place,` +
   'hide:function(){var ok=keep("hidden");root.setAttribute("data-analytics-notice","none");return ok},' +
-  'off:function(){if(!keep("deny"))return false;here=true;state();var n=notice();' +
+  'off:function(){if(!keep("deny"))return false;mine=kept();state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
   'stop();arm();return true},' +
-  'on:function(){if(!keep("allow"))return false;here=true;state();var n=notice();' +
+  'on:function(){if(!keep("allow"))return false;mine=kept();state();var n=notice();' +
   'if(n&&root.getAttribute("data-analytics-notice")==="show")size(n);' +
   'if(typeof window.__typedstandardsAnalyticsLoad==="function")window.__typedstandardsAnalyticsLoad();arm();return true}};' +
   'function watch(){recheck(false)}' +
@@ -210,4 +217,8 @@ export const ANALYTICS_CHOICE_SCRIPT =
   'window.addEventListener("popstate",watch);window.addEventListener("click",watch,true);' +
   'window.addEventListener("pageshow",function(e){if(e&&e.persisted){recheck(false);place()}});' +
   'window.addEventListener("storage",function(e){if(e&&e.key!==KEY&&e.key!==null)return;recheck(true)})}' +
+  'var h=window.history;if(h&&typeof h.pushState==="function"&&typeof h.replaceState==="function"){' +
+  'var push=h.pushState,swap=h.replaceState;' +
+  'h.pushState=function(){watch();return push.apply(this,arguments)};' +
+  'h.replaceState=function(){watch();return swap.apply(this,arguments)}}' +
   'place();arm()})()';
