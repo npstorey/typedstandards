@@ -82,8 +82,8 @@ export interface ProducerProfileSubtypeRow {
 
 /**
  * The subtype table, keyed by the full `producerProfile` value. The
- * `ai-assisted-analysis/civicaitools-v1` bundle is revision 5 (2026-11-13), as
- * hub ADR-0038's amendment of 2026-11-13 records its address and digest; a later
+ * `ai-assisted-analysis/civicaitools-v1` bundle is revision 6 (2026-12-08), as
+ * hub ADR-0038's amendment of 2026-12-08 records its address and digest; a later
  * revision moves the digest and this pin, and nothing else.
  */
 export const PRODUCER_PROFILE_SUBTYPES: Readonly<Record<string, ProducerProfileSubtypeRow>> = Object.freeze({
@@ -92,8 +92,8 @@ export const PRODUCER_PROFILE_SUBTYPES: Readonly<Record<string, ProducerProfileS
   'ai-assisted-analysis/civicaitools-v1': Object.freeze({
     admits: Object.freeze(['datHere', 'default']),
     bundle: Object.freeze({
-      url: 'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.17-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json',
-      sha256: '9946c58f2a4e800388b10f31a43a099c5a1d97b4f5084dbbff8351480d9223d5',
+      url: 'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.19-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json',
+      sha256: 'e1f6ddf5255f7cc9b172ac9077457df93624f37c2224b7a0a61d82fc0f128a19',
     }),
   }),
 });
