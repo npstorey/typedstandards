@@ -4,8 +4,8 @@
 //
 // __fixtures__/civicaitools-v1-guidance-bundle.json is byte-identical to the
 // hub's docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json at tree
-// 37f1893d63d4932518cf32f7e29b400a2be65884 (revision 5; the merge commit
-// f96be3d that tag v0.1.17-typed-standards-spec names); its provenance is in
+// e70ca0968697c4e6c602243db33f2cbe2bd761a6 (revision 6; the merge commit
+// a2278fb that tag v0.1.19-typed-standards-spec names); its provenance is in
 // __fixtures__/README.md.
 
 import { test } from 'node:test';
@@ -21,8 +21,8 @@ import {
 
 const BUNDLE_BYTES = readFileSync(new URL('./__fixtures__/civicaitools-v1-guidance-bundle.json', import.meta.url));
 const ADR_0038_URL =
-  'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.17-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json';
-const ADR_0038_SHA256 = '9946c58f2a4e800388b10f31a43a099c5a1d97b4f5084dbbff8351480d9223d5';
+  'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.19-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json';
+const ADR_0038_SHA256 = 'e1f6ddf5255f7cc9b172ac9077457df93624f37c2224b7a0a61d82fc0f128a19';
 
 test('the table has exactly the two rows spec §8.6 states, in its order', () => {
   assert.deepEqual(Object.keys(PRODUCER_PROFILE_SUBTYPES), [
@@ -45,14 +45,14 @@ test('the table cannot be changed by a caller', () => {
   }
 });
 
-test('the civicaitools-v1 pin: the local copy hashes to the row, and the row to ADR-0038 (revision 5, amendment of 2026-11-13)', () => {
+test('the civicaitools-v1 pin: the local copy hashes to the row, and the row to ADR-0038 (revision 6, amendment of 2026-12-08)', () => {
   const row = PRODUCER_PROFILE_SUBTYPES['ai-assisted-analysis/civicaitools-v1'];
   assert.equal(row.bundle?.url, ADR_0038_URL);
   assert.equal(row.bundle?.sha256, ADR_0038_SHA256);
   assert.equal(sha256Hex(new Uint8Array(BUNDLE_BYTES)), row.bundle?.sha256);
 });
 
-test('the civicaitools-v1 local copy is revision 5: its SHA-256 is the pinned digest', () => {
+test('the civicaitools-v1 local copy is revision 6: its SHA-256 is the pinned digest', () => {
   assert.equal(sha256Hex(new Uint8Array(BUNDLE_BYTES)), ADR_0038_SHA256);
 });
 
