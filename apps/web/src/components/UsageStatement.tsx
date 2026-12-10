@@ -151,21 +151,52 @@ function LookupSection() {
   );
 }
 
-function DashboardSection({ dashboardUrl }: { dashboardUrl: string }) {
+/**
+ * The asking day (`{asking-day}`, the notice phase of TS-INDEX): the first whole
+ * UTC day on which production serves the asking analytics box, `YYYY-MM-DD`, read
+ * from the served page after the deploy. `null` until then, and while it is
+ * `null`, `usage-counts-differ` does not render.
+ */
+export const ASKING_DAY: string | null = "2026-12-09";
+
+/**
+ * The dashboard section. Where `usage-counts-differ` renders (the count on and
+ * `ASKING_DAY` set) it sits between the two statements; elsewhere the section is
+ * the two statements alone, with no empty slot between them, so a build where
+ * it does not render serves the section byte for byte as before.
+ */
+function DashboardSection({ dashboardUrl, count }: { dashboardUrl: string; count: boolean }) {
+  const dashboard = (
+    <p data-statement="usage-dashboard">
+      Plausible&apos;s counts for this site are public: anyone can see them at{" "}
+      <External href={dashboardUrl}>{dashboardLabel(dashboardUrl)}</External>.
+      They are Plausible&apos;s counts of visitors to this site&apos;s pages, not
+      counts of lookups, and this page shows none of them.
+    </p>
+  );
+  const analyticsLink = (
+    <p data-statement="usage-analytics-link">
+      <a href="/privacy#analytics" className={LINK}>
+        The privacy page
+      </a>{" "}
+      describes this site&apos;s analytics.
+    </p>
+  );
+  if (count && ASKING_DAY !== null) {
+    return (
+      <Section id="dashboard" title="Plausible's public dashboard" titleId="usage-dashboard-heading">
+        {dashboard}
+        <p data-statement="usage-counts-differ">
+          {`The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each lookup is one opening of a link to a record, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since ${longDay(ASKING_DAY)} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.`}
+        </p>
+        {analyticsLink}
+      </Section>
+    );
+  }
   return (
     <Section id="dashboard" title="Plausible's public dashboard" titleId="usage-dashboard-heading">
-      <p data-statement="usage-dashboard">
-        Plausible&apos;s counts for this site are public: anyone can see them at{" "}
-        <External href={dashboardUrl}>{dashboardLabel(dashboardUrl)}</External>.
-        They are Plausible&apos;s counts of visitors to this site&apos;s pages, not
-        counts of lookups, and this page shows none of them.
-      </p>
-      <p data-statement="usage-analytics-link">
-        <a href="/privacy#analytics" className={LINK}>
-          The privacy page
-        </a>{" "}
-        describes this site&apos;s analytics.
-      </p>
+      {dashboard}
+      {analyticsLink}
     </Section>
   );
 }
@@ -221,7 +252,7 @@ export function UsageStatement({
           This copy of the site does not count lookups, so it has no totals to show.
         </p>
       )}
-      {dashboardUrl && <DashboardSection dashboardUrl={dashboardUrl} />}
+      {dashboardUrl && <DashboardSection dashboardUrl={dashboardUrl} count={usage !== null} />}
     </div>
   );
 }

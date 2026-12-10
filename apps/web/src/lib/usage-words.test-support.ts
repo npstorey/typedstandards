@@ -128,6 +128,10 @@ export const WORDS: Record<string, Word> = {
     conditions: { count: 'any', analytics: 'on', dashboard: 'set' },
     links: [{ text: 'The privacy page', href: '/privacy#analytics' }],
   },
+  'usage-counts-differ': {
+    text: "The dashboard's visitors and this page's lookups are counted differently, so the numbers differ. Each lookup is one opening of a link to a record, so one visitor can add several. Plausible counts only visitors whose browser ran Plausible's script, and since {asking-day} only those who allowed analytics. A lookup total adds the lookups of every day counted in its month; the dashboard can show a single day.",
+    conditions: { count: 'on', analytics: 'on', dashboard: 'set' },
+  },
   'lookups-listed': {
     text: "This site counts the website of each record you verify from a link you open, and the day. The count keeps no network address, no cookie, no identifier, and never the record. This site publishes totals across all websites, for finished months, on the Usage page. It publishes a website's own count only while that website is listed on the Publishers page, from the day it was listed. It publishes no other website's count. To verify without being counted, drop in a saved bundle, or verify offline with the command-line tool. When any verifier fetches a record, that record's own server sees the fetch. Only verifying a saved bundle offline avoids that.",
     conditions: { count: 'on', analytics: 'any', dashboard: 'any' },
