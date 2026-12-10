@@ -6,6 +6,18 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## 0.16.1 — 2026-12-10
+
+The CV-1 patch (anchor npstorey/civic-ai-tools-website#837). **A patch**: no export, signature or type
+changes.
+
+- **The `ai-assisted-analysis/civicaitools-v1` row pins revision 6 of its guidance bundle**
+  (2026-12-08), as hub ADR-0038's amendment of 2026-12-08 records:
+  `https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.19-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json`,
+  SHA-256 `e1f6ddf5255f7cc9b172ac9077457df93624f37c2224b7a0a61d82fc0f128a19`. The row's key and
+  `admits` are unchanged. The local copy (not published) is byte-identical to the hub file at
+  tree `e70ca096`; its provenance is in `src/__fixtures__/README.md`.
+
 ## 0.16.0 — 2026-12-03
 
 **A minor bump**: a new export, and a type URI check #12 newly reads `ok`.
