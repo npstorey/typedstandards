@@ -55,3 +55,26 @@ amendment of 2026-12-08).
 `subtype`, `url` and `contentProfiles.admits` against the row's key, URL and admitted set.
 No test fetches the URL. A later revision of the bundle replaces this copy and the row's
 pin in one change.
+
+## `civicaitools-v2-guidance-bundle.json`, the v2 subtype's guidance bundle
+
+A byte-identical copy of the `ai-assisted-analysis/civicaitools-v2` guidance bundle,
+revision 1 (2026-12-20), whose address and SHA-256 the subtype table's row pins
+(`PRODUCER_PROFILE_SUBTYPES` in `src/profiles.ts`; specification §8.6, hub ADR-0041,
+under ADR-0038 §5's rule).
+
+- **Source:** `docs/profiles/ai-assisted-analysis/civicaitools-v2/bundle.json` in the hub
+  repository (`npstorey/civic-ai-tools`): revision 1 at tree
+  `94d0dc4d80cd301242a6f49e28a035d5a700bd45`, the tree of merge commit
+  `2ed92d65582e4f804bea80168f752b721a7fb670`, which the tag `v0.1.20-typed-standards-spec`
+  names. The row's URL is that file's raw address at the tag.
+- **Derivation:** none. The bytes are the source's, fetched from the row's URL (the raw
+  address at the tag); the git blob is the source's
+  (`715e0c12d3c9947daf2039b997548f836af778f1`), 101,626 bytes.
+- **What it pins:** SHA-256 `3f4a3b7565c9724d10cb568676e3ae0ca4993b855716d5dce9b7d575230c493b`,
+  the digest the row carries.
+
+`producer-profile-subtypes.test.ts` asserts the copy's SHA-256 against the row, and its
+`subtype`, `revision`, `url` and `contentProfiles.admits` against the row's key, revision 1,
+the row's URL and the admitted set. No test fetches the URL. A later revision of the bundle
+replaces this copy and the row's pin in one change.
