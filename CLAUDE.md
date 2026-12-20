@@ -76,7 +76,7 @@ don't pass a gate.
 ## Rollback tags
 
 Bracket every phase merge: `rollback/pre-<sprint>-p<n>` at the pre-merge anchor,
-`rollback/<sprint>-p<n>-merged` at the squash-merge (the S2 form; S1 used a
+`rollback/<sprint>-p<n>-merged` at the merge commit (the S2 form; S1 used a
 `pre-…-merged` spelling). Pushed by the orchestrator, not by IMPL sessions.
 
 ## Push guard

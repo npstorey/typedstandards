@@ -84,7 +84,11 @@ export interface ProducerProfileSubtypeRow {
  * The subtype table, keyed by the full `producerProfile` value. The
  * `ai-assisted-analysis/civicaitools-v1` bundle is revision 6 (2026-12-08), as
  * hub ADR-0038's amendment of 2026-12-08 records its address and digest; a later
- * revision moves the digest and this pin, and nothing else.
+ * revision moves the digest and this pin, and nothing else. The
+ * `ai-assisted-analysis/civicaitools-v2` bundle is revision 1 (2026-12-20), as hub
+ * ADR-0041 records it under ADR-0038 §5's rule: its row pins the file's address at
+ * the tag `v0.1.20-typed-standards-spec` and its digest, and a later revision moves
+ * them the same way.
  */
 export const PRODUCER_PROFILE_SUBTYPES: Readonly<Record<string, ProducerProfileSubtypeRow>> = Object.freeze({
   // No bundle pinned: the integration partner's, not this table's to name.
@@ -94,6 +98,13 @@ export const PRODUCER_PROFILE_SUBTYPES: Readonly<Record<string, ProducerProfileS
     bundle: Object.freeze({
       url: 'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.19-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v1/bundle.json',
       sha256: 'e1f6ddf5255f7cc9b172ac9077457df93624f37c2224b7a0a61d82fc0f128a19',
+    }),
+  }),
+  'ai-assisted-analysis/civicaitools-v2': Object.freeze({
+    admits: Object.freeze(['datHere', 'default']),
+    bundle: Object.freeze({
+      url: 'https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.20-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v2/bundle.json',
+      sha256: '3f4a3b7565c9724d10cb568676e3ae0ca4993b855716d5dce9b7d575230c493b',
     }),
   }),
 });
