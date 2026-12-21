@@ -306,8 +306,8 @@ test('I2: the pull request\'s check prints the same statements for the same fixt
   // An added entry that passes prints nothing.
   const pass = await runPullRequestCheck('[]', JSON.stringify([ORIGIN]), servedBy(files).fetchText);
   assert.deepEqual(pass, { summary: '', code: 0 });
-  // The file as T2 adds it: empty, so no entry is checked.
-  const empty = await runPullRequestCheck(null, fs.readFileSync(path.join(SRC, '..', 'declared-hosts.json'), 'utf8'), async () => assert.fail('no fetch'));
+  // An empty list has no entry to check, so nothing is fetched. The list is given here, not read from the repository's file, which changes with each listing.
+  const empty = await runPullRequestCheck(null, '[]', async () => assert.fail('no fetch'));
   assert.deepEqual(empty, { summary: '', code: 0 });
 });
 
