@@ -6,6 +6,22 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## 0.17.0 — 2026-12-21
+
+The A4 release (anchor npstorey/civic-ai-tools#346). **A minor bump**: a new row in the subtype table,
+through which check #16 reads `ok` for a record it did not. No export, signature or type changes.
+
+- **The `ai-assisted-analysis/civicaitools-v2` row is registered (hub ADR-0041; spec §8.6).**
+  `PRODUCER_PROFILE_SUBTYPES` holds three rows: `ai-assisted-analysis/datHere`,
+  `ai-assisted-analysis/civicaitools-v1`, then `ai-assisted-analysis/civicaitools-v2`, which admits
+  `datHere` and `default` and pins revision 1 of its guidance bundle (2026-12-20):
+  `https://raw.githubusercontent.com/npstorey/civic-ai-tools/v0.1.20-typed-standards-spec/docs/profiles/ai-assisted-analysis/civicaitools-v2/bundle.json`,
+  SHA-256 `3f4a3b7565c9724d10cb568676e3ae0ca4993b855716d5dce9b7d575230c493b`. Check #16 reads `ok`
+  for a `civicaitools-v2` record under either content profile; under `datHere` it read
+  `contentProfile_inconsistent`, because a subtype with no row admitted `default` only. The `datHere`
+  and `civicaitools-v1` rows are unchanged. The local copy of the bundle (not published) is
+  byte-identical to the hub file at tree `94d0dc4d`; its provenance is in `src/__fixtures__/README.md`.
+
 ## 0.16.1 — 2026-12-10
 
 The CV-1 patch (anchor npstorey/civic-ai-tools-website#837). **A patch**: no export, signature or type
