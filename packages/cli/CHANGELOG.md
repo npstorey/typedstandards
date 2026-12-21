@@ -3,6 +3,12 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.4.1 — 2026-12-21
+
+The A4 release (npstorey/civic-ai-tools#346). **A patch**: its one change is the move to
+`@typedstandards/verify-core` `^0.17.0`, through which it takes verify-core's
+`ai-assisted-analysis/civicaitools-v2` subtype row.
+
 ## 0.4.0 — 2026-12-03
 
 **A minor bump**: a new command. It is to depend on the `@typedstandards/produce-core` release that
