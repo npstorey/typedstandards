@@ -4,8 +4,8 @@ Typed Standards monorepo: the spec site (`apps/web`, typedstandards.org), the
 reference cores — `packages/verify-core` (the spec §9.2 verification suite) and
 `packages/produce-core` (the I/O-free producer core) — `packages/cli`, the command
 line over both, and `packages/host-core`, which builds and checks what a static host
-serves. npm workspaces; Node ≥ 22 at the root (the cores declare ≥ 18, #110; the CLI
-≥ 20.19; host-core ≥ 22); `npm ci` at the **repo root** installs everything.
+serves. npm workspaces; Node ≥ 22, declared by the root and by every published package;
+`npm ci` at the **repo root** installs everything.
 
 ## Build / test
 
@@ -32,6 +32,8 @@ differs from ci.yml's steps in either direction or in order.
 - `node --test scripts/check-dependency-budget.test.mjs` — `# fail 0`.
 - `npm run check:budgets` — an `OK` line per budgeted package, then
   `Dependency-budget check passed.`
+- `node --test scripts/engines-floor.test.mjs` — `# fail 0`; a published package's Node
+  floor covers its locked runtime dependencies'.
 - `node --test scripts/publish.test.mjs` — `# fail 0`; publishes nothing, reads no registry.
 - `node --test scripts/claude-md-gate-list.test.mjs` — `# fail 0`.
 

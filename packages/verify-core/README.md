@@ -12,6 +12,8 @@ package fails the same way wherever it is checked.
 
 ## Install
 
+Node 22 or later.
+
 ```sh
 npm install @typedstandards/verify-core
 ```
