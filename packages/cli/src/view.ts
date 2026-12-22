@@ -5,10 +5,14 @@
 // (a did:key at bindingTier "pseudonymous") trustRegistryUrl may be omitted, and
 // produce-core then checks the identifier against the signature's key.
 //
-// `--attestation` carries any lifecycle node (`withdraws`, `reinstates`,
-// `supersedes`, `revises`) into `lifecycleAttestations`; `--withdrawal` is its
-// alias (typedstandards#113 G0 D10). This version carries no claim-to-claim node in
-// a view (G0 D6), so `corroborates`, `contradicts` and `endorses` are refused.
+// `--attestation` carries a signed node that targets the record and verifies into
+// `lifecycleAttestations`, unchanged; `--withdrawal` is its alias (typedstandards#113
+// G0 D10). It carries a node of any type except `corroborates`, `contradicts` and
+// `endorses`: this version carries no claim-to-claim node in a view (G0 D6). The
+// view's `lifecycle` reads only `withdraws`, `reinstates`, `supersedes` and `revises`.
+// A carried `publishes` or `locatedAt` node is checked for integrity and signature,
+// and its signer is not read (typedstandards#150). `withdraw` signs `withdraws` and
+// `attest` signs `supersedes` and `revises`; no command here signs the other types.
 //
 // A host declaration's view is the file the host serves at
 // `/.well-known/typed-host.json`, and it names the host's trust registry (hub

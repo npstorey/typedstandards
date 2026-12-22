@@ -1,13 +1,17 @@
-// `view --attestation <file>...` (typedstandards#113, G0 D10): any lifecycle node
-// (`withdraws`, `reinstates`, `supersedes`, `revises`) is carried into the view's
+// `view --attestation <file>...` (typedstandards#113, G0 D10): a node of any type
+// except `corroborates`, `contradicts` and `endorses` is carried into the view's
 // `lifecycleAttestations`, and the view's `lifecycle` and `verify --json` read the
-// status it resolves to. `--withdrawal` stays as an alias, and both may be given
-// together. A claim-to-claim node passed to either flag exits 2 (G0 D6): this
-// version carries none in a view.
+// status the `withdraws`, `reinstates`, `supersedes` and `revises` nodes resolve to.
+// `--withdrawal` stays as an alias, and both may be given together. A claim-to-claim
+// node passed to either flag exits 2 (G0 D6): this version carries none in a view.
+// The accepted and refused types are pinned here, and the README is held to them
+// (typedstandards#150).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildAttestationNode, signEnvelopeHash, type AttestationInput } from '@typedstandards/produce-core';
+import { KNOWN_TYPE_URIS, LEGACY_JSON_CANONICALIZATION, computeContentHashSha256, computeEnvelopeHash } from '@typedstandards/verify-core';
 import { EXIT } from './errors.ts';
 import { run } from './run.ts';
 import { SEED_VARIABLE, cli, fileInput, memoryIo, newSeed, scratch } from './harness.test.ts';
@@ -42,8 +46,9 @@ function session(seedB64: string) {
 /** Sign the record, then view it carrying the given node files under the given flags, then verify the view. */
 async function signViewVerify(
   nodes: (s: ReturnType<typeof session>, target: string) => Promise<string[]>,
+  seedB64: string = newSeed().b64,
 ): Promise<{ view: { code: number; out: string; err: string }; verify: { code: number; out: string; err: string }; target: string }> {
-  const s = session(newSeed().b64);
+  const s = session(seedB64);
   const signed = await s.run(['sign', '--input', 'input.json', '--output-file', 'file.txt'], 'signed.json');
   assert.equal(signed.code, EXIT.ok, signed.err);
   const target = (JSON.parse(signed.out) as { envelopeHash: string }).envelopeHash;
@@ -144,6 +149,121 @@ for (const flag of ['--attestation', '--withdrawal']) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// The types `view` carries and refuses (typedstandards#150)
+
+/** The refused types: the claim-to-claim group of spec §8.12. */
+const REFUSED = ['attestation/contradicts/v1', 'attestation/corroborates/v1', 'attestation/endorses/v1'];
+
+/** Every other registered attestation sub-type, and a type no registry names. */
+const ACCEPTED = [
+  'attestation/answersQuestion/v1',
+  'attestation/certifies/v1',
+  'attestation/conforms/v1',
+  'attestation/evaluates/v1',
+  'attestation/locatedAt/v1',
+  'attestation/opposedBy/v1',
+  'attestation/publishes/v1',
+  'attestation/reinstates/v1',
+  'attestation/revises/v1',
+  'attestation/supersedes/v1',
+  'attestation/supportedBy/v1',
+  'attestation/unregistered/v1',
+  'attestation/wasDerivedFrom/v1',
+  'attestation/withdraws/v1',
+];
+
+/** An intact, signed node of any `type` on `target`. Built by hand, since
+ *  produce-core emits only some of the sub-types. */
+function nodeOfType(type: string, seed: Uint8Array, target: string): string {
+  const kid = 'example:node-key';
+  const base = {
+    metadata: { schemaVersion: '0.1.0', packageId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4f', createdAt: '2026-09-26T12:00:00.000Z', signingKeyId: kid },
+    type,
+    signer: { bindingTier: 'platform', identifier: 'platform:example-signer', displayName: 'Example signer' },
+    targetNodeId: target,
+    contentCanonicalization: LEGACY_JSON_CANONICALIZATION,
+  };
+  const node = { ...base, contentHash: { sha256: computeContentHashSha256(base, LEGACY_JSON_CANONICALIZATION) } };
+  const nodeId = computeEnvelopeHash(node);
+  return JSON.stringify({ node, nodeId, signature: signEnvelopeHash(nodeId, seed, kid) });
+}
+
+test('the pinned types are every attestation sub-type verify-core registers, and one it does not', () => {
+  const registered = KNOWN_TYPE_URIS.filter((type) => type.startsWith('attestation/'));
+  assert.deepEqual([...REFUSED, ...ACCEPTED].sort(), [...registered, 'attestation/unregistered/v1'].sort());
+});
+
+for (const flag of ['--attestation', '--withdrawal']) {
+  for (const type of ACCEPTED) {
+    test(`view ${flag} carries an ${type} node unchanged`, async () => {
+      let given = '';
+      const { view, verify } = await signViewVerify(async (s, target) => {
+        s.files['n.json'] = given = nodeOfType(type, newSeed().bytes, target);
+        return [flag, 'n.json'];
+      });
+      assert.equal(view.code, EXIT.ok, view.err);
+      assert.deepEqual((JSON.parse(view.out) as { lifecycleAttestations: unknown[] }).lifecycleAttestations, [JSON.parse(given)]);
+      assert.equal(verify.code, EXIT.ok, verify.err);
+    });
+  }
+  for (const type of REFUSED) {
+    test(`view ${flag} refuses an ${type} node: exit 2, nothing on stdout`, async () => {
+      const { view } = await signViewVerify(async (s, target) => {
+        s.files['n.json'] = nodeOfType(type, newSeed().bytes, target);
+        return [flag, 'n.json'];
+      });
+      assert.equal(view.code, EXIT.usage, view.err);
+      assert.equal(view.out, '');
+      assert.ok(view.err.includes(`${flag} n.json is an ${type}, a claim-to-claim node`), view.err);
+    });
+  }
+}
+
+const POINTERS = {
+  'attestation/publishes/v1': { publicationHost: 'host.example' },
+  'attestation/locatedAt/v1': { uri: 'https://host.example/file' },
+};
+for (const [type, payload] of Object.entries(POINTERS)) {
+  for (const key of ["the record's key", 'another key']) {
+    test(`a carried ${type} node signed by ${key}: the status stays active, the chain is empty, and nothing is printed about it`, async () => {
+      const own = newSeed();
+      const { view, verify } = await signViewVerify(async (s, target) => {
+        const kid = 'example:node-key';
+        const identifier = (JSON.parse(String(s.files['signed.json'])) as { package: { signer: { identifier: string } } }).package.signer.identifier;
+        const { node, nodeId } = buildAttestationNode({
+          type,
+          packageId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4f',
+          createdAt: '2026-09-26T12:00:00.000Z',
+          signingKeyId: kid,
+          targetNodeId: target,
+          signer: { ...SIGNER, identifier },
+          ...payload,
+        } as AttestationInput);
+        s.files['n.json'] = JSON.stringify({ node, nodeId, signature: signEnvelopeHash(nodeId, key === 'another key' ? newSeed().bytes : own.bytes, kid) });
+        return ['--attestation', 'n.json'];
+      }, own.b64);
+      assert.equal(view.code, EXIT.ok, view.err);
+      assert.equal(view.err, '');
+      const v = JSON.parse(view.out) as { lifecycle: Lifecycle; lifecycleAttestations: unknown[] };
+      assert.equal(v.lifecycleAttestations.length, 1);
+      assert.equal(v.lifecycle.status, 'active');
+      assert.equal(verify.code, EXIT.ok, verify.err);
+      assert.equal(verify.err, '');
+      const lifecycle = (JSON.parse(verify.out) as { lifecycle: Lifecycle }).lifecycle;
+      assert.equal(lifecycle.status, 'active');
+      assert.deepEqual(lifecycle.chain, []);
+    });
+  }
+}
+
+test('the README names the refused types the tests above pin', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const named = /carries a node of any type except\s+([^;]+);/.exec(readme);
+  assert.ok(named, 'the README says which types view does not carry');
+  assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((m) => `attestation/${m[1]}/v1`).sort(), REFUSED);
+});
 
 test('view --attestation: a node about another record exits 2 naming the flag', async () => {
   const { view } = await signViewVerify(async (s) => {
