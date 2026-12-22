@@ -3,6 +3,14 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- **`buildAttestationNode` refuses a type it does not emit (typedstandards#121).** It throws an `Error`
+  whose message starts `buildAttestationNode:` and names the type. `EmittableAttestationType` left the
+  reserved `attestation/endorses/v1` out at the type level only, so a plain JavaScript caller, or one
+  using a cast, could build that node, or one of any other type. The nine emittable sub-types build as
+  before.
+
 ## 0.10.1 — 2026-12-21
 
 The A4 release (npstorey/civic-ai-tools#346). **A patch**: its one change is the move to

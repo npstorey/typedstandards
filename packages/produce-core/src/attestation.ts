@@ -75,6 +75,22 @@ export type EmittableAttestationType =
   | typeof ATTESTATION_LOCATED_AT
   | typeof ATTESTATION_EVALUATES;
 
+// The run-time form of `EmittableAttestationType`, for a caller the type does not
+// stop (plain JavaScript, a cast). A Record, so the typecheck fails when the two
+// differ.
+const EMITTABLE: Record<EmittableAttestationType, true> = {
+  [ATTESTATION_WITHDRAWS]: true,
+  [ATTESTATION_REINSTATES]: true,
+  [ATTESTATION_SUPERSEDES]: true,
+  [ATTESTATION_REVISES]: true,
+  [ATTESTATION_CORROBORATES]: true,
+  [ATTESTATION_CONTRADICTS]: true,
+  [ATTESTATION_PUBLISHES]: true,
+  [ATTESTATION_LOCATED_AT]: true,
+  [ATTESTATION_EVALUATES]: true,
+};
+const EMITTABLE_TYPES: ReadonlySet<unknown> = new Set(Object.keys(EMITTABLE));
+
 /** `corroborates` / `contradicts` payload: the optional `reasoning` (spec
  *  §8.12.1). The spec gives it no type; §8.12.2 puts a variance methodology and
  *  a result delta in it, so it is a string or a JSON object, emitted verbatim. */
@@ -202,10 +218,19 @@ export interface AttestationInput {
  * verify on the identical dual-chain logic. The off-log content hash is
  * computed under legacy-json/v1 from the envelope minus `contentHash`, then
  * spread on last. An unsigned node is a complete, first-class result.
+ *
+ * A `type` that is not an `EmittableAttestationType` throws, the reserved
+ * `attestation/endorses/v1` included.
  */
 export function buildAttestationNode(
   input: AttestationInput,
 ): { node: AttestationNode; nodeId: string } {
+  if (!EMITTABLE_TYPES.has(input.type)) {
+    throw new Error(
+      `buildAttestationNode: type ${JSON.stringify(input.type)} is not an attestation sub-type this builder emits`,
+    );
+  }
+
   // Base envelope WITHOUT contentHash. The conditional spreads keep the
   // payload minimal — only supplied sub-type fields are emitted, so the
   // canonical JSON carries exactly the fields the sub-type defines.

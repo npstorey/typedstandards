@@ -96,3 +96,32 @@ test('endorses stays reserved: it is not an emittable type (G0 D1)', () => {
   assert.equal(reserved, 'attestation/endorses/v1');
   assert.ok(!('ATTESTATION_ENDORSES' in verifyCore));
 });
+
+test('a type the builder does not emit is refused at run time, naming the type (typedstandards#121)', () => {
+  // The casts stand in for a plain JavaScript caller, which the type alone does not stop.
+  for (const type of ['attestation/endorses/v1', 'attestation/unregistered/v1', 'content/data/v1', '', undefined, ['attestation/revises/v1']]) {
+    assert.throws(
+      () => buildAttestationNode(input(type as unknown as EmittableAttestationType)),
+      (err: unknown) => err instanceof Error && err.message.startsWith('buildAttestationNode: ') && err.message.includes(JSON.stringify(type) ?? 'undefined'),
+      `${JSON.stringify(type)} is refused`,
+    );
+  }
+});
+
+test('every emittable type builds', () => {
+  // A Record, so a type added to or dropped from the union fails the typecheck here.
+  const emittable: Record<EmittableAttestationType, true> = {
+    'attestation/withdraws/v1': true,
+    'attestation/reinstates/v1': true,
+    'attestation/supersedes/v1': true,
+    'attestation/revises/v1': true,
+    'attestation/corroborates/v1': true,
+    'attestation/contradicts/v1': true,
+    'attestation/publishes/v1': true,
+    'attestation/locatedAt/v1': true,
+    'attestation/evaluates/v1': true,
+  };
+  for (const type of Object.keys(emittable) as EmittableAttestationType[]) {
+    assert.equal(buildAttestationNode(input(type)).node.type, type);
+  }
+});
