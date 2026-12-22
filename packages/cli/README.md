@@ -233,14 +233,26 @@ from the package; the flags supply only what a host decides. `--visibility` is
 required and never defaulted. For a self-certifying signer (a `did:key` at
 `bindingTier` `pseudonymous`) the view omits `trustRegistryUrl`; any other signer
 needs `--trust-registry-url`, and so does a host's declaration, whatever its signer:
-its file names the host's trust registry (hub ADR-0040 §C). `--attestation` carries a
-lifecycle attestation that `withdraw` or `attest` printed (`withdraws`, `reinstates`,
-`supersedes` or `revises`) into the view's `lifecycleAttestations`; `--withdrawal` is an alias, and both may be
-given. Each must target this record. A `corroborates` or `contradicts` node exits 2:
-this version carries no claim-to-claim node in a view. The view's `lifecycle` is what
-verify-core's `verifyLifecycleChain` reads from the carried nodes: `active`,
-`withdrawn`, or `superseded` with the successor's envelope hash. `view` builds no view
-of a record that does not verify.
+its file names the host's trust registry (hub ADR-0040 §C).
+
+`--attestation` carries a signed attestation node, `{node, nodeId, signature}`, into the
+view's `lifecycleAttestations` unchanged; `--withdrawal` is an alias, and both may be
+given. Each node must target this record. `view` carries a node of any type except
+`corroborates`, `contradicts` and `endorses`; each of those exits 2, since this version
+carries no claim-to-claim node in a view. `withdraw` signs `withdraws`, and `attest`
+signs `supersedes` and `revises`. No command here signs the other types `view` carries,
+`reinstates`, `publishes` and `locatedAt` among them: another tool makes those, such as
+one that calls produce-core's `buildAttestationNode` and `signEnvelopeHash`.
+
+The view's `lifecycle` is what verify-core's `verifyLifecycleChain` reads from the
+carried `withdraws`, `reinstates`, `supersedes` and `revises` nodes: `active`,
+`withdrawn`, or `superseded` with the successor's envelope hash. A carried `publishes`
+or `locatedAt` node does not change `lifecycle`, and `verify --json` leaves it out of
+`lifecycle.chain`. `view` and `verify` check its integrity and signature. They do not
+read its signer: one signed by a key other than the record's is carried with no message.
+
+`view` builds no view of a record that does not verify, or with a carried node that does
+not.
 
 ### `verify`
 

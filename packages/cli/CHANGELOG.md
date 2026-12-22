@@ -9,6 +9,11 @@ refer to the Typed Standards specification §9.2 verification sequence.
   `cannot be read: EAGAIN: resource temporarily unavailable, read` when the pipe was empty before its
   writer was done, as happens on a document of a few hundred kilobytes. The Node entry now waits and
   reads again. A path, a redirected file and empty standard input are read as before.
+- **The README states what `view --attestation` accepts (typedstandards#150).** It carries a node of any
+  type except `corroborates`, `contradicts` and `endorses`; the README listed four accepted types and two
+  refused ones. It also says which types no command here signs, and that the signer of a carried
+  `publishes` or `locatedAt` node is not read. A test pins the accepted and refused types. `view` is
+  unchanged.
 
 ## 0.4.1 — 2026-12-21
 
