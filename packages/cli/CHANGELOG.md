@@ -3,6 +3,13 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- **`-` reads standard input to its end (typedstandards#138).** `--input -` on a pipe exited 2 with
+  `cannot be read: EAGAIN: resource temporarily unavailable, read` when the pipe was empty before its
+  writer was done, as happens on a document of a few hundred kilobytes. The Node entry now waits and
+  reads again. A path, a redirected file and empty standard input are read as before.
+
 ## 0.4.1 — 2026-12-21
 
 The A4 release (npstorey/civic-ai-tools#346). **A patch**: its one change is the move to
