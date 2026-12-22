@@ -32,6 +32,7 @@ differs from ci.yml's steps in either direction or in order.
 - `node --test scripts/check-dependency-budget.test.mjs` — `# fail 0`.
 - `npm run check:budgets` — an `OK` line per budgeted package, then
   `Dependency-budget check passed.`
+- `node --test scripts/publish.test.mjs` — `# fail 0`; publishes nothing, reads no registry.
 - `node --test scripts/claude-md-gate-list.test.mjs` — `# fail 0`.
 
 Vercel, also required on `main`, builds `apps/web` alone: its `prebuild` and

@@ -1,6 +1,9 @@
 // The publish script's pure helpers (typedstandards#113 D12, #112).
 // Run: node --test scripts/publish.test.mjs
-// Not a CI step: the gate list is pinned by scripts/claude-md-gate-list.test.mjs.
+// A CI step (#129). It must not reach the npm registry: every fetch is a stub, and
+// the one npm command it spawns, a local `npm pack`, runs --no-update-notifier:
+// npm otherwise asks the registry for its own latest version when CI is unset
+// (measured: one GET /npm; --offline does not stop it).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -453,7 +456,7 @@ test('tarFiles reads a real npm pack: the paths npm lists, and the bytes on disk
   const dir = mkdtempSync(join(tmpdir(), 'publish-test-pack-'));
   try {
     const pkgDir = join(ROOT, 'packages', 'verify-core');
-    const r = spawnSync('npm', ['pack', '--json', '--pack-destination', dir], { cwd: pkgDir, encoding: 'utf8' });
+    const r = spawnSync('npm', ['pack', '--no-update-notifier', '--json', '--pack-destination', dir], { cwd: pkgDir, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     const [entry] = JSON.parse(r.stdout);
     const bytes = readFileSync(join(dir, entry.filename));

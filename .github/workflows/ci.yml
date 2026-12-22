@@ -75,6 +75,11 @@ jobs:
       - name: Dependency-budget check
         run: npm run check:budgets
 
+      # The root publish script's helpers (#129). It publishes nothing and reads
+      # no registry: every fetch is stubbed, and its one `npm pack` packs locally.
+      - name: Publish-script self-test
+        run: node --test scripts/publish.test.mjs
+
       # CLAUDE.md's gate list pins no count and names exactly these run steps,
       # in this order. A step added here without its bullet there fails it.
       - name: CLAUDE.md gate-list guard
