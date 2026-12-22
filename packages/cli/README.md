@@ -20,7 +20,7 @@ record is not reported `altered`; it is refused before any hash is computed.
 
 ## Install
 
-Node 20.19 or later.
+Node 22 or later.
 
 ```sh
 npm install --global @typedstandards/cli   # then: typedstandards <command>

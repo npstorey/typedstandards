@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          # Root engines require Node >= 22 (packages support >= 18).
+          # The root and every published package declare Node >= 22.
           node-version: 22
           cache: npm
 
@@ -74,6 +74,11 @@ jobs:
 
       - name: Dependency-budget check
         run: npm run check:budgets
+
+      # No published package declares a Node floor below what one of its locked
+      # runtime dependencies declares (#165, #110). Reads the lockfile only.
+      - name: Engines-floor guard
+        run: node --test scripts/engines-floor.test.mjs
 
       # The root publish script's helpers (#129). It publishes nothing and reads
       # no registry: every fetch is stubbed, and its one `npm pack` packs locally.

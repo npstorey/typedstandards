@@ -32,7 +32,7 @@
     "prepublishOnly": "npm run clean && npm run build"
   },
   "dependencies": {
-    "@noble/curves": "^2.5.0",
+    "@noble/curves": "^2.5.1",
     "@typedstandards/verify-core": "^0.17.0"
   },
   "devDependencies": {
@@ -42,7 +42,7 @@
     "typescript": "^6.0.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"
