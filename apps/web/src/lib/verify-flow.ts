@@ -304,13 +304,20 @@ async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' 
     throw new VerifyFlowError(`Request to ${shortUrl(url)} failed (HTTP ${res.status}).`);
   }
   const ct = res.headers.get('content-type') || '';
-  if (!ct.includes('json')) {
-    throw new VerifyFlowError(
+  const notJson = () =>
+    new VerifyFlowError(
       `${shortUrl(url)} did not return JSON (content-type "${ct || 'unknown'}") — it may be an auth wall or a wrong URL.`,
     );
+  // A raw file address on a code host serves JSON as text/plain, so for that type the
+  // body decides (#140).
+  if (!ct.includes('json') && !/^text\/plain\s*(;|$)/i.test(ct)) throw notJson();
+  try {
+    if (strict) return parseRecordText(await res.text(), `The ${strict} at ${shortUrl(url)}`);
+    return await res.json();
+  } catch (err) {
+    if (err instanceof SyntaxError) throw notJson();
+    throw err;
   }
-  if (strict) return parseRecordText(await res.text(), `The ${strict} at ${shortUrl(url)}`);
-  return res.json();
 }
 
 // --- Vocabulary eras: the commitment path segment -------------------------
