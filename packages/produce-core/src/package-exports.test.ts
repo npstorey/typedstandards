@@ -34,7 +34,7 @@ test('runtime dependency budget: the shared verification core + the curve suite 
       'consumers (pnpm, Yarn PnP) can resolve it',
   );
   assert.equal(pkg.sideEffects, false, 'sideEffects must stay false');
-  assert.equal(pkg.engines?.node, '>=18', 'engines.node must stay >=18');
+  assert.equal(pkg.engines?.node, '>=22', 'engines.node must stay >=22');
 });
 
 test('index exports the produce-core API surface', async () => {

@@ -53,6 +53,8 @@ mixed corpus verifies uniformly.
 
 ## Install
 
+Node 22 or later.
+
 ```sh
 npm install @typedstandards/produce-core
 ```
