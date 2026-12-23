@@ -14,6 +14,12 @@ refer to the Typed Standards specification §9.2 verification sequence.
   refused ones. It also says which types no command here signs, and that the signer of a carried
   `publishes` or `locatedAt` node is not read. A test pins the accepted and refused types. `view` is
   unchanged.
+- **The help text and the errors for a malformed node describe `view --attestation` as the README does
+  (typedstandards#214).** The help named "the lifecycle attestations given"; it now says a signed
+  attestation node, `{node, nodeId, signature}`, of any type except `corroborates`, `contradicts` and
+  `endorses`. The errors, which `verify` also prints for a view's `lifecycleAttestations`, state that
+  shape and no longer name `withdraw` and `attest` as its source. What each command accepts and its exit
+  codes are unchanged.
 
 ## 0.4.1 — 2026-12-21
 
