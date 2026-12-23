@@ -358,7 +358,9 @@ export async function verifyRecord(
       { fetch: deps.fetch },
     );
     rekorVerified = rekorResult.verified;
-    rekorIntegratedTime = rekorResult.integratedTime;
+    // The time of a transparency-log entry bounds the signing time (check #5) only when
+    // the entry records this package's hash.
+    if (rekorResult.verified) rekorIntegratedTime = rekorResult.integratedTime;
     if (rekorResult.logIndex !== undefined) {
       rekorDetails = {
         logIndex: rekorResult.logIndex,
