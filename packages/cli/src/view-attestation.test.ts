@@ -4,8 +4,8 @@
 // status the `withdraws`, `reinstates`, `supersedes` and `revises` nodes resolve to.
 // `--withdrawal` stays as an alias, and both may be given together. A claim-to-claim
 // node passed to either flag exits 2 (G0 D6): this version carries none in a view.
-// The accepted and refused types are pinned here, and the README is held to them
-// (typedstandards#150).
+// The accepted and refused types are pinned here, and the README and the help text
+// are held to them (typedstandards#150, #214).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { buildAttestationNode, signEnvelopeHash, type AttestationInput } from '@typedstandards/produce-core';
 import { KNOWN_TYPE_URIS, LEGACY_JSON_CANONICALIZATION, computeContentHashSha256, computeEnvelopeHash } from '@typedstandards/verify-core';
 import { EXIT } from './errors.ts';
-import { run } from './run.ts';
+import { USAGE, run } from './run.ts';
 import { SEED_VARIABLE, cli, fileInput, memoryIo, newSeed, scratch } from './harness.test.ts';
 
 const FILE = 'A signed file.\n';
@@ -264,6 +264,38 @@ test('the README names the refused types the tests above pin', () => {
   assert.ok(named, 'the README says which types view does not carry');
   assert.deepEqual([...named[1].matchAll(/`(\w+)`/g)].map((m) => `attestation/${m[1]}/v1`).sort(), REFUSED);
 });
+
+test('the help text names the refused types the tests above pin, and no other limit on the type', () => {
+  const view = /^ {2}view {6}[^]*?(?=^ {2}verify )/m.exec(USAGE)?.[0].replace(/\s+/g, ' ') ?? '';
+  const named = /each signed attestation node given, \{node, nodeId, signature\}, of any type except ([^(]+) \(/.exec(view);
+  assert.ok(named, 'the help text says which types view does not carry');
+  assert.deepEqual(named[1].split(/, | and /).map((name) => `attestation/${name}/v1`).sort(), REFUSED);
+});
+
+const SHAPE = '{node, nodeId, signature}';
+for (const [what, change, message] of [
+  ['that is no object', () => [], (where: string) => `${where} must be a signed attestation node: ${SHAPE}`],
+  ['with another key', (n: object) => ({ ...n, extra: 1 }), (where: string) => `extra: not part of ${where} (a signed attestation node: ${SHAPE})`],
+  ['with no nodeId', (n: object) => ({ ...n, nodeId: undefined }), (where: string) => `${where} (a signed attestation node: ${SHAPE}) is missing nodeId`],
+] as Array<[string, (n: object) => unknown, (where: string) => string]>) {
+  test(`a carried node ${what} exits 2 in view and in verify, and the message states the shape`, async () => {
+    for (const flag of ['--attestation', '--withdrawal']) {
+      const { view } = await signViewVerify(async (s, target) => {
+        s.files['n.json'] = JSON.stringify(change(JSON.parse(nodeOfType('attestation/publishes/v1', newSeed().bytes, target)) as object));
+        return [flag, 'n.json'];
+      });
+      assert.deepEqual(view, { code: EXIT.usage, out: '', err: `typedstandards view: ${message(`${flag} n.json`)}\n` });
+    }
+    const s = session(newSeed().b64);
+    assert.equal((await s.run(['sign', '--input', 'input.json', '--output-file', 'file.txt'], 'signed.json')).code, EXIT.ok);
+    const plain = await s.run(['view', '--signed', 'signed.json', '--visibility', 'public']);
+    const served = JSON.parse(plain.out) as { packageHash: string };
+    const node = change(JSON.parse(nodeOfType('attestation/publishes/v1', newSeed().bytes, served.packageHash)) as object);
+    s.files['view.json'] = JSON.stringify({ ...served, lifecycleAttestations: [node] });
+    const verify = await s.run(['verify', '--input', 'view.json']);
+    assert.deepEqual(verify, { code: EXIT.usage, out: '', err: `typedstandards verify: ${message('--input: lifecycleAttestations[0]')}\n` });
+  });
+}
 
 test('view --attestation: a node about another record exits 2 naming the flag', async () => {
   const { view } = await signViewVerify(async (s) => {

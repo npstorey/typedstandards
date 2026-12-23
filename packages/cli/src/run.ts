@@ -33,7 +33,9 @@ export const USAGE = `Usage: typedstandards <command> [options]
   view      --signed <file> --visibility <state> [--attestation <file>]... [--withdrawal <file>]...
             [--trust-registry-url <url>] [--package-url <url>] [--title <text>]
             Build the commitment view a host serves, with the package inline, carrying
-            the lifecycle attestations given (--withdrawal is an alias of --attestation).
+            each signed attestation node given, {node, nodeId, signature}, of any type
+            except corroborates, contradicts and endorses (--withdrawal is an alias of
+            --attestation).
   verify    --input <file|-> [--package <file>] [--blob <file>]... [--json]
             Verify, offline, what sign or view printed or the commitment view a host
             serves; --package names the package's file when the view does not carry it.

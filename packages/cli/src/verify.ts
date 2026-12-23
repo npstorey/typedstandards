@@ -151,10 +151,11 @@ export function checkSignedDocument(value: unknown, flag: string): { package: Js
   };
 }
 
-/** `withdraw`'s and `attest`'s output: `{node, nodeId, signature}`. */
+/** A signed attestation node, `{node, nodeId, signature}`: what `withdraw` and `attest`
+ *  print, or another tool's in that shape. The type is not read here; `view` refuses three. */
 export function checkCarriedNode(value: unknown, where: string): CarriedNode {
-  if (!isObject(value)) throw usageError(`${where} must be what withdraw or attest prints: {node, nodeId, signature}`);
-  exactKeys(value, ['node', 'nodeId', 'signature'], `${where}, which withdraw and attest print`);
+  if (!isObject(value)) throw usageError(`${where} must be a signed attestation node: {node, nodeId, signature}`);
+  exactKeys(value, ['node', 'nodeId', 'signature'], `${where} (a signed attestation node: {node, nodeId, signature})`);
   if (!isObject(value['node'])) throw usageError(`${where}: node must be an object`);
   if (typeof value['nodeId'] !== 'string') throw usageError(`${where}: nodeId must be a string`);
   checkSignature(value['signature'], `${where}: signature`);
