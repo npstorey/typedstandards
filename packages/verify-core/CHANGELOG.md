@@ -6,6 +6,18 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## 0.17.1 — 2026-12-23
+
+**A patch**: no export, signature or type changes.
+
+- **The time of a transparency-log entry bounds the signing time (check #5) only when the entry
+  records this package's hash.** `verifyRecord` returns `rekorIntegratedTime` under the same rule.
+  `rekorVerified` and `rekorDetails` do not change.
+- **`engines.node` is `>=22`; it was `>=18`.** The dependency `canonicalize` `^5.1.0` has required
+  Node 22 since 0.15.0, so the earlier statement was false (typedstandards#165, #110). The README's
+  install section states the floor.
+- `@noble/curves` moves to `^2.5.1` (typedstandards#206).
+
 ## 0.17.0 — 2026-12-21
 
 The A4 release (anchor npstorey/civic-ai-tools#346). **A minor bump**: a new row in the subtype table,

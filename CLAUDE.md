@@ -111,5 +111,6 @@ guard's patterns unilaterally. Shapes: [`.claude/rules/fixtures.md`](.claude/rul
   package moves with it (`scripts/publish.mjs` stops on one left behind). Bump with
   `npm version minor --workspace <name> --no-git-tag-version --no-workspaces-update`
   (without the last flag npm installs registry copies at once), edit the ranges, then
-  `npm install --package-lock-only --ignore-scripts`; each `@typedstandards/*` lock
-  entry stays a link.
+  `npm install --package-lock-only --ignore-scripts` with npm 11 (npm 10 drops the lock's
+  `libc` fields, so `grep -c '"libc"' package-lock.json` must print the same number before
+  and after); each `@typedstandards/*` lock entry stays a link.

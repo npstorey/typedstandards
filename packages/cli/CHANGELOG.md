@@ -3,8 +3,13 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.4.2 — 2026-12-23
 
+**A patch**: no new command or option. `-` now reads some pipes on which the command exited 2, and the
+help text and two error messages are reworded (below). No other input, output or exit code changes.
+
+- **`@typedstandards/verify-core` moves to `^0.17.1`; it was `^0.17.0`.** An install takes verify-core
+  0.17.1, whose CHANGELOG states its check #5 rule for the time of a transparency-log entry.
 - **`-` reads standard input to its end (typedstandards#138).** `--input -` on a pipe exited 2 with
   `cannot be read: EAGAIN: resource temporarily unavailable, read` when the pipe was empty before its
   writer was done, as happens on a document of a few hundred kilobytes. The Node entry now waits and
@@ -20,6 +25,9 @@ refer to the Typed Standards specification §9.2 verification sequence.
   `endorses`. The errors, which `verify` also prints for a view's `lifecycleAttestations`, state that
   shape and no longer name `withdraw` and `attest` as its source. What each command accepts and its exit
   codes are unchanged.
+- **`engines.node` is `>=22`; it was `>=20.19`.** The requirement comes through
+  `@typedstandards/verify-core`, whose dependency `canonicalize` requires Node 22, so the earlier
+  statement was false (typedstandards#165, #110). The README's install section states the floor.
 
 ## 0.4.1 — 2026-12-21
 
