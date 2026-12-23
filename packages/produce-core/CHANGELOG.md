@@ -3,13 +3,21 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.10.2 — 2026-12-23
 
+**A patch**: no export, signature or type changes.
+
+- **`@typedstandards/verify-core` moves to `^0.17.1`; it was `^0.17.0`.** An install takes verify-core
+  0.17.1, whose CHANGELOG states its check #5 rule for the time of a transparency-log entry.
 - **`buildAttestationNode` refuses a type it does not emit (typedstandards#121).** It throws an `Error`
   whose message starts `buildAttestationNode:` and names the type. `EmittableAttestationType` left the
   reserved `attestation/endorses/v1` out at the type level only, so a plain JavaScript caller, or one
   using a cast, could build that node, or one of any other type. The nine emittable sub-types build as
   before.
+- **`engines.node` is `>=22`; it was `>=18`.** The requirement comes through
+  `@typedstandards/verify-core`, whose dependency `canonicalize` requires Node 22, so the earlier
+  statement was false (typedstandards#165, #110). The README's install section states the floor.
+- `@noble/curves` moves to `^2.5.1` (typedstandards#206).
 
 ## 0.10.1 — 2026-12-21
 
