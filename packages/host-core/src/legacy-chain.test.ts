@@ -226,6 +226,40 @@ test('property: build refuses a package with no signer.identifier, naming the re
   );
 });
 
+// `buildHost` is the registry's only builder, and it loads every record first. So the
+// registry reads no package whose createdAt or signer.identifier is not a non-empty
+// string: the message is the load's own, whole, for each malformed value, in the first
+// record and in a later one.
+test('property: the load refuses a createdAt or signer.identifier that is not a non-empty string, in any record, before a registry is built', () => {
+  const badString: Array<[string, unknown]> = [['absent', undefined], ['null', null], ['a number', 1], ['an object', {}], ['empty', '']];
+  const set = (target: Json, key: string, value: unknown): void => {
+    if (value === undefined) delete target[key];
+    else target[key] = value;
+  };
+  const createdAt: Array<[string, Signed]> = [
+    ...badString.map(([how, v]): [string, Signed] => [`createdAt ${how}`, legacyWith((p) => set(p.metadata, 'createdAt', v))]),
+    ['metadata absent', legacyWith((p) => set(p, 'metadata', undefined))],
+  ];
+  const identifier: Array<[string, Signed]> = [
+    ...badString.map(([how, v]): [string, Signed] => [`identifier ${how}`, legacyWith((p) => set(p.signer!, 'identifier', v))]),
+    ['signer absent', legacyWith((p) => set(p, 'signer', undefined))],
+    ['signer a string', legacyWith((p) => set(p, 'signer', 'did:key:z6Mk'))],
+  ];
+  const buildAt = (signed: Signed, registry: Registry, order: string[]) =>
+    buildHost(
+      manifestOf(registry, order.map((name) => [name, `${name}.signed.json`])),
+      new Map([['legacy.signed.json', enc(signed)], ['typed.signed.json', enc(TYPED)]]),
+    );
+  const casesOf = (variants: Array<[string, Signed]>) =>
+    REGISTRIES.flatMap(([label, registry]) =>
+      [['legacy'], ['legacy', 'typed'], ['typed', 'legacy']].flatMap((order) =>
+        variants.map(([how, signed]): [string, () => unknown] => [`${how}, ${label}, records ${order.join('+')}`, () => buildAt(signed, registry, order)]),
+      ),
+    );
+  assertRefusals(casesOf(createdAt), /^record legacy: the package has no metadata\.createdAt, which the index states$/);
+  assertRefusals(casesOf(identifier), /^record legacy: the package has no signer\.identifier, which the index states$/);
+});
+
 test('property (bin): a refused createdAt or signer exits 2 and writes nothing', () => {
   const cases: Array<[string, Signed, RegExp]> = [
     ['createdAt', legacyWith((p) => { delete p.metadata['createdAt']; }), /record legacy: the package has no metadata\.createdAt/],

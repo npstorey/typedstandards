@@ -11,7 +11,7 @@
 // A record is displayed by the first rule it matches. It is refused when:
 //   - its status is not one of verify-core's LIFECYCLE_STATUSES;
 //   - the policy's top-level signer or type does not name it;
-//   - no rule matches (`unmatched: refuse`, the only mode in 0.1.0).
+//   - no rule matches (`unmatched: refuse`, the only mode).
 // Every rule names its statuses, so `superseded` is displayed only when a rule
 // names it.
 //
@@ -80,7 +80,7 @@ const scalar = (v: unknown): v is ExtensionValue => v === null || ['string', 'nu
 export function parsePolicy(value: unknown, where = 'policy'): DisplayPolicy {
   if (!isObject(value)) throw new HostError(`${where} must be a JSON object`);
   keysOnly(value, ['signer', 'type', 'display', 'unmatched'], where);
-  if (value['unmatched'] !== 'refuse') throw new HostError(`${where}: unmatched must be "refuse", the only mode in 0.1.0`);
+  if (value['unmatched'] !== 'refuse') throw new HostError(`${where}: unmatched must be "refuse", the only mode`);
   const display = value['display'];
   if (!Array.isArray(display) || display.length === 0) throw new HostError(`${where}: display must be a non-empty list of rules`);
   const rules = display.map((rule, i): DisplayRule => {

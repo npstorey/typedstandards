@@ -3,6 +3,17 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- **The README, the source comments and two error messages no longer name 0.1.0
+  (typedstandards#133).** Each statement holds for every version since, so it is made
+  without one. The messages are `build`'s for a second signer under a registry, which now
+  ends `every record under a registry has one signer`, and `parsePolicy`'s for `unmatched`,
+  which now ends `the only mode`. What each refuses and the exit codes are unchanged.
+- **`registryFor`'s own checks for `createdAt` and the signer are removed.** `buildHost`
+  loads every record first, and since 0.1.1 the load refuses a package that lacks either,
+  so they could not fire. No output changes; a test pins the load's refusal.
+
 ## 0.1.5 — 2026-12-21
 
 The A4 release (npstorey/civic-ai-tools#346). **A patch**: its one change is the move to

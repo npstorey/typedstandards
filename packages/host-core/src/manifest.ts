@@ -4,7 +4,7 @@
 //   { origin, visibility, registry: {$comment?} | null, index: {$comment?},
 //     records: [{ name, signed, attestations[], title, extensions? }] }
 //
-// `visibility` is host-wide in 0.1.0 and is never defaulted: produce-core refuses a
+// `visibility` is host-wide and is never defaulted: produce-core refuses a
 // view without one. `registry: null` serves no key registry, which produce-core
 // accepts only for a key-derived did:key signer at bindingTier "pseudonymous".
 

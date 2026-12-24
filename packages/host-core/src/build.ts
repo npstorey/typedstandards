@@ -6,7 +6,7 @@
 // A bundle is produce-core's `buildCommitmentView` over the signed document, plus the
 // registry copy when a registry is served, plus the package:
 //   { ...view, trustRegistry, package }  or  { ...view, package }.
-// It carries no `lifecycle` summary in 0.1.0 (G0 D2): adding one later is a
+// It carries no `lifecycle` summary (G0 D2): adding one later is a
 // host-core minor and a rebuild of the bundles, with no re-signing. The index, the
 // display seam and the verifier already read status from the carried attestations.
 //
@@ -79,30 +79,25 @@ function load(manifest: HostManifest, files: FileMap): Loaded[] {
 /**
  * The registry a host serves (G0 D12): one key, which every record under it must
  * be signed with. Its `kid` is the signer's identifier, and it is active from the
- * earliest `createdAt` among the records it covers.
+ * earliest `createdAt` among the records it covers. `load` has refused a record whose
+ * `createdAt` or signer identifier is not a non-empty string, so neither is checked here.
  */
 function registryFor(manifest: HostManifest, records: Loaded[]): RegistryDocument | null {
   if (manifest.registry === null) return null;
   const first = records[0];
   const signer = signerOf(first.signed.package);
-  if (!signer || typeof signer['identifier'] !== 'string') throw new HostError(`record ${first.name}: the package names no signer identifier`);
-  const identity = { bindingTier: signer['bindingTier'], identifier: signer['identifier'], displayName: signer['displayName'] };
+  const identity = { bindingTier: signer?.['bindingTier'], identifier: first.signer, displayName: signer?.['displayName'] };
   for (const r of records) {
     const s = signerOf(r.signed.package);
-    const same = s && s['identifier'] === identity.identifier && s['bindingTier'] === identity.bindingTier && s['displayName'] === identity.displayName;
+    const same = r.signer === identity.identifier && s?.['bindingTier'] === identity.bindingTier && s?.['displayName'] === identity.displayName;
     if (!same || r.signed.signature.publicKey !== first.signed.signature.publicKey) {
-      throw new HostError(`record ${r.name}: its signer or signing key differs from record ${first.name}'s; in 0.1.0 every record under a registry has one signer`);
+      throw new HostError(`record ${r.name}: its signer or signing key differs from record ${first.name}'s; every record under a registry has one signer`);
     }
     if (r.signed.signature.kid !== undefined && r.signed.signature.kid !== identity.identifier) {
       throw new HostError(`record ${r.name}: its signature's kid ${r.signed.signature.kid} is not the signer's identifier ${identity.identifier}, which the registry lists the key under`);
     }
   }
-  const createdAt = records.map((r) => {
-    const at = isObject(r.signed.package['metadata']) ? r.signed.package['metadata']['createdAt'] : undefined;
-    if (typeof at !== 'string' || at === '') throw new HostError(`record ${r.name}: the package has no metadata.createdAt`);
-    return at;
-  });
-  const activatedAt = createdAt.reduce((a, b) => (b < a ? b : a));
+  const activatedAt = records.map((r) => r.createdAt).reduce((a, b) => (b < a ? b : a));
   const registry: RegistryDocument = {
     ...(manifest.registry.$comment !== undefined ? { $comment: manifest.registry.$comment } : {}),
     keys: [

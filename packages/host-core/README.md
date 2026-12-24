@@ -38,12 +38,12 @@ It is a library (`import … from '@typedstandards/host-core'`) and a command,
 
 - Every path is relative to `host.json`.
 - `origin` is `https://…` with no trailing `/`; a path prefix is allowed.
-- `visibility` is the views' disclosure state. **It is host-wide in 0.1.0**, and it
+- `visibility` is the views' disclosure state. **It is host-wide**, and it
   is never defaulted: produce-core refuses a view without one.
 - `registry` serves a key registry, or `null` serves none. With `null`, produce-core
   builds a view only for a key-derived `did:key` signer at `bindingTier:
   "pseudonymous"`; host-core surfaces its refusal otherwise.
-- In 0.1.0, **every record under a registry has one signer** (one identifier,
+- **Every record under a registry has one signer** (one identifier,
   binding tier, display name and key); anything else is refused.
 - `signed` is what `sign` printed, `{package, envelopeHash, signature}`.
   `attestations` are what `withdraw` (or `attest`) printed, `{node, nodeId,
@@ -67,7 +67,7 @@ is served.
 `build` overwrites these paths and deletes nothing: `check` reports a served bundle
 the manifest no longer lists.
 
-**No `lifecycle` summary in 0.1.0.** A bundle carries the signed attestations and
+**No `lifecycle` summary.** A bundle carries the signed attestations and
 no summary of them. A summary can come later as a host-core minor: a rebuild of the
 bundles, with no re-signing. The index, the display seam and the verifier already
 carry each record's status.
@@ -151,7 +151,7 @@ served registry is read as the file a verifier fetches from the declared
 
 The run fails when any record fails, the registry does not validate, or either
 fetch count is not 0. A record whose checks need the network (a BlobRef output)
-therefore fails `verify` in 0.1.0.
+therefore fails `verify`.
 
 Its first line names no Node or core version:
 
@@ -192,8 +192,7 @@ and nothing verifies it. It is JSON, with `$comment` strings allowed:
 - A record is displayed by the first rule it matches.
 - It is refused when its status is not one of verify-core's `LIFECYCLE_STATUSES`
   (`active`, `withdrawn`, `superseded`), when the top-level `signer` or `type`
-  does not name it, or when no rule matches: `unmatched: "refuse"` is the only mode
-  in 0.1.0.
+  does not name it, or when no rule matches: `unmatched: "refuse"` is the only mode.
 - Every rule names its statuses, so `superseded` is displayed only when a rule
   names it.
 

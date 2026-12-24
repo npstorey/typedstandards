@@ -92,7 +92,7 @@ test('bin: build refuses a manifest without visibility, and a record under the r
     writeFileSync(path, JSON.stringify(manifest));
     const r2 = host(['build', '--manifest', path]);
     assert.equal(r2.code, 2);
-    assert.match(r2.err, /record map: its signer or signing key differs from record core's; in 0\.1\.0 every record under a registry has one signer/);
+    assert.match(r2.err, /record map: its signer or signing key differs from record core's; every record under a registry has one signer/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
