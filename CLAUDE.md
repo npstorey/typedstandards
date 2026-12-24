@@ -35,6 +35,8 @@ differs from ci.yml's steps in either direction or in order.
 - `node --test scripts/engines-floor.test.mjs` — `# fail 0`; a published package's Node
   floor covers its locked runtime dependencies'.
 - `node --test scripts/publish.test.mjs` — `# fail 0`; publishes nothing, reads no registry.
+- `node --test scripts/published-packages-docs.test.mjs` — `# fail 0`; every published
+  package is named in each list of them in the docs.
 - `node --test scripts/claude-md-gate-list.test.mjs` — `# fail 0`.
 
 Vercel, also required on `main`, builds `apps/web` alone: its `prebuild` and
@@ -42,7 +44,7 @@ Vercel, also required on `main`, builds `apps/web` alone: its `prebuild` and
 of a workspace package that `apps/web/package.json` does not declare, or `prebuild`
 does not build, passes the gates above and fails only on Vercel (#83). Read the PR's
 `Vercel` check; reproduce with
-`rm -rf packages/*/dist && npm run build --workspace @typedstandards/web`.
+`find packages -maxdepth 2 -name dist -type d -exec rm -rf {} + && npm run build --workspace @typedstandards/web`.
 
 ## Purity discipline
 
