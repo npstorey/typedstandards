@@ -12,9 +12,16 @@
 // Its log entry id does not: checking that entry's hash against the record needs
 // the log, so `verify` reports it as not checked. What else a host adds is its own
 // unsigned statement, accepted and not read.
+//
+// `verify` also reads one attestation on its own, as `withdraw` and `attest` print it
+// (typedstandards#120), through verify-core's `checkAttestationNode`. It holds no target
+// record, so it names the target, and the authorization the target would settle, as not
+// checked: on stderr, and in the JSON, which carries `notChecked` for this input only.
 
 import {
+  checkAttestationNode,
   isBlobRef,
+  isKeyDerivedIdentifier,
   parseInclusionProof,
   sha256Hex,
   verifyLifecycleChain,
@@ -30,7 +37,7 @@ import { EXIT, usageError } from './errors.ts';
 import { isObject, readBytes, readJson, type JsonObject } from './input.ts';
 import type { Io } from './io.ts';
 import { offlineFetch } from './offline.ts';
-import { readingsOf, type CarriedNode, type Reading } from './readings.ts';
+import { attestationReadings, readingsOf, type CarriedNode, type Reading } from './readings.ts';
 
 export interface Verdict {
   /** No check reads `alarm`. */
@@ -104,7 +111,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
 const describe = (r: Reading) => `${r.check} ${r.field}: ${r.status} (${r.tier})`;
 
 /** Print what a verdict found that is not plain success, on stderr. */
-export function reportVerdict(io: Io, command: string, verdict: Verdict): void {
+export function reportVerdict(io: Io, command: string, verdict: Pick<Verdict, 'failures' | 'attention' | 'refused' | 'notChecked'>): void {
   for (const r of [...verdict.failures, ...verdict.attention]) io.stderr(`typedstandards ${command}: ${describe(r)}\n`);
   for (const url of new Set(verdict.refused)) io.stderr(`typedstandards ${command}: not checked offline: ${url}\n`);
   for (const what of verdict.notChecked) io.stderr(`typedstandards ${command}: not checked offline: ${what}\n`);
@@ -281,12 +288,47 @@ export interface VerifyValues {
   json?: boolean;
 }
 
-/** `verify`: offline verification of what `sign` or `view` printed, or of the commitment view a host serves. */
+const documentFailures = (failures: readonly Reading[]) => failures.map(({ check, field, status }) => ({ check, field, status }));
+
+/** `verify` of one attestation, with no target record (typedstandards#120). */
+function verifyAttestation(values: VerifyValues, value: JsonObject, io: Io): { document: JsonObject; code: number } {
+  const carried = checkCarriedNode(value, '--input');
+  const type = carried.node['type'];
+  if (typeof type !== 'string' || !type.startsWith('attestation/')) {
+    throw usageError('--input: node.type must be an attestation type (attestation/...); a record is verified as sign or view prints it');
+  }
+  if (values.package !== undefined) throw usageError('--package: the input is one attestation, which has no package');
+  if (values.blob !== undefined) throw usageError('--blob: the input is one attestation, which references no file');
+  const check = checkAttestationNode(carried);
+  if (check.signatureValid === null) throw usageError('--input: signature: the signature or the publicKey is empty, so the attestation is not signed');
+
+  const signer = carried.node['signer'];
+  const signerId = isObject(signer) && typeof signer['identifier'] === 'string' ? signer['identifier'] : '';
+  const readings = attestationReadings(check, signerId);
+  const failures = readings.filter((r) => r.tier === 'alarm');
+  // Settled without the target only for a type any signer may make: the key is bound,
+  // or the identifier is a did:key, which nothing but derivation binds.
+  const settled =
+    check.status === 'authorized' || check.status === 'binding_tier_off_ladder' || (check.status === 'key_unbound' && isKeyDerivedIdentifier(signerId));
+  const target = carried.node['targetNodeId'];
+  const notChecked = [
+    `the target record${typeof target === 'string' ? ` ${target}` : ''}`,
+    ...(settled ? [] : ['whether the signer was allowed to make this attestation']),
+  ];
+  reportVerdict(io, 'verify', { failures, attention: readings.filter((r) => r.tier === 'attention'), refused: [], notChecked });
+  const ok = failures.length === 0;
+  return {
+    document: { ok, nodeId: check.nodeId, failures: documentFailures(failures), notChecked, ...(values.json ? { checks: check } : {}) },
+    code: ok ? EXIT.ok : EXIT.verificationFailed,
+  };
+}
+
+/** `verify`: offline verification of what `sign` or `view` printed, of the commitment view a host serves, or of one attestation. */
 export async function verifyCommand(values: VerifyValues, io: Io): Promise<{ document: JsonObject; code: number }> {
-  if (values.input === undefined) throw usageError('--input is required: a file sign or view printed or a host served, or - for standard input');
+  if (values.input === undefined) throw usageError('--input is required: a file sign, view, withdraw or attest printed or a host served, or - for standard input');
   if (values.input === '-' && values.package === '-') throw usageError('--input and --package cannot both read standard input');
   const value = readJson(io, values.input, '--input');
-  if (!isObject(value)) throw usageError('--input must be a JSON object: what sign prints or a commitment view');
+  if (!isObject(value)) throw usageError('--input must be a JSON object: what sign prints, a commitment view or one attestation');
   let record: RecordToVerify;
   if ('envelopeHash' in value) {
     if (values.package !== undefined) throw usageError('--package: the input is what sign prints, which carries its package');
@@ -317,8 +359,13 @@ export async function verifyCommand(values: VerifyValues, io: Io): Promise<{ doc
       }),
       ...viewProofs(value),
     };
+  } else if ('node' in value || 'nodeId' in value) {
+    return verifyAttestation(values, value, io);
   } else {
-    throw usageError('--input must be what sign prints ({package, envelopeHash, signature}) or a commitment view with packageHash (what view prints or a host serves)');
+    throw usageError(
+      '--input must be what sign prints ({package, envelopeHash, signature}), a commitment view with packageHash (what view prints or a host serves), ' +
+        'or one attestation as withdraw and attest print it ({node, nodeId, signature})',
+    );
   }
   record.local = pairBlobs(io, values.blob ?? [], record.package);
   const verdict = await verifyOffline(io, record);
@@ -326,7 +373,7 @@ export async function verifyCommand(values: VerifyValues, io: Io): Promise<{ doc
   const document: JsonObject = {
     ok: verdict.ok,
     nodeId: verdict.nodeId,
-    failures: verdict.failures.map(({ check, field, status }) => ({ check, field, status })),
+    failures: documentFailures(verdict.failures),
     ...(values.json ? { checks: verdict.checks, lifecycle: verdict.lifecycle } : {}),
   };
   return { document, code: verdict.ok ? EXIT.ok : EXIT.verificationFailed };

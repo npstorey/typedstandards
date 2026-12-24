@@ -1,8 +1,8 @@
 // `attest --input <file|->` (typedstandards#113, G0 D10 as corrected): one JSON
 // object naming `type`, `targetNodeId`, `signer` and that type's §8.12.1 payload,
-// with strict per-type fields. It signs `supersedes`, `revises`, `corroborates` and
-// `contradicts` on `withdraw`'s key path and verifies the node before printing
-// `{node, nodeId, signature}`:
+// with strict per-type fields. It signs `supersedes`, `revises`, `corroborates`,
+// `contradicts` and `reinstates` (attest-reinstates.test.ts) on `withdraw`'s key path
+// and verifies the node before printing `{node, nodeId, signature}`:
 //   - integrity and signature must hold;
 //   - a did:key signer identifier must be derived from the seed, or it exits 1 with
 //     nothing on stdout;
@@ -137,7 +137,7 @@ test('attest refuses, exit 2, naming it: a missing required field, an unknown ke
     [{ ...supersedes, scope: 's' }, /scope is not a field of attestation\/supersedes\/v1/],
     [{ ...corroborates, successorNodeId: SUCCESSOR }, /successorNodeId is not a field of attestation\/corroborates\/v1/],
     [{ ...corroborates, type: CONTRADICTS, notAField: 1 }, /notAField is not a field of attestation\/contradicts\/v1/],
-    [{ ...supersedes, type: 'attestation/reinstates/v1' }, /type attestation\/reinstates\/v1 is not one attest signs/],
+    [{ ...supersedes, type: 'attestation/reinstates/v1' }, /successorNodeId is not a field of attestation\/reinstates\/v1/],
     [{ ...supersedes, type: 'attestation/publishes/v1' }, /type attestation\/publishes\/v1 is not one attest signs/],
     [{ ...supersedes, type: 'attestation/withdraws/v1' }, /attestation\/withdraws\/v1 is signed by withdraw/],
     [{ ...corroborates, type: 'attestation/endorses/v1' }, /attestation\/endorses\/v1 stays reserved.*G0 D1/],

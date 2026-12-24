@@ -3,6 +3,20 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- **`attest` signs `attestation/reinstates/v1` (typedstandards#120).** `priorWithdrawalNodeId` is
+  required, 64 lowercase hex characters, and `reason` is optional; without the pointer the command exits
+  2. The rules for a `did:key` signer are the ones the other types have. The pointer is not compared with
+  the withdrawals a record carries, and the README says so. An input of this type exited 2 before.
+- **`verify --input` accepts one attestation, `{node, nodeId, signature}`, as `withdraw` and `attest` print
+  it (typedstandards#120).** It exits 0 when nothing reads alarm, 1 for an altered node or a signature that
+  does not verify, and 2 for input that is not one signed attestation. The target record is not checked, and
+  the signer's authorization usually is not: `notChecked` in the JSON and `not checked offline:` lines on
+  stderr say which. Such an input exited 2 before.
+- **The JSON for a record or a commitment view is unchanged**, and carries no `notChecked`. The error for an
+  input `verify` does not recognize now names the attestation as well.
+
 ## 0.4.2 — 2026-12-23
 
 **A patch**: no new command or option. `-` now reads some pipes on which the command exited 2, and the
