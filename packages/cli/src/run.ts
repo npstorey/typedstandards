@@ -27,9 +27,11 @@ export const USAGE = `Usage: typedstandards <command> [options]
   withdraw  --input <file|->
             Sign an attestation/withdraws/v1 for a record. Prints {node, nodeId, signature}.
   attest    --input <file|->
-            Sign an attestation/supersedes/v1, revises/v1, corroborates/v1 or
-            contradicts/v1: type, targetNodeId, signer and the type's payload (JSON).
-            Verifies the node offline before printing {node, nodeId, signature}.
+            Sign an attestation/supersedes/v1, revises/v1, reinstates/v1,
+            corroborates/v1 or contradicts/v1: type, targetNodeId, signer and the
+            type's payload (JSON). A reinstates names the withdrawal it reverses in
+            priorWithdrawalNodeId. Verifies the node offline before printing
+            {node, nodeId, signature}.
   view      --signed <file> --visibility <state> [--attestation <file>]... [--withdrawal <file>]...
             [--trust-registry-url <url>] [--package-url <url>] [--title <text>]
             Build the commitment view a host serves, with the package inline, carrying
@@ -40,7 +42,9 @@ export const USAGE = `Usage: typedstandards <command> [options]
             Verify, offline, what sign or view printed or the commitment view a host
             serves; --package names the package's file when the view does not carry it.
             Prints {ok, nodeId, failures}; --json adds every check's fields and the
-            lifecycle resolution.
+            lifecycle resolution. Also takes one attestation, as withdraw or attest
+            prints it: that reads its integrity and signature, and notChecked names what
+            it cannot settle without the target record.
 
 sign, declare, withdraw and attest read the signing seed from ${SEED_VARIABLE}
 (the standard base64 of a 32-byte Ed25519 seed). It is never an argument.

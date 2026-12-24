@@ -18,9 +18,11 @@
 
 import {
   checkAttestationNode,
+  isKeyDerivedIdentifier,
   verifyAttestationNode,
   ATTESTATION_AUTHORIZATION_RULES,
   type AttestationAuthorizationStatus,
+  type AttestationCheck,
   type BlobRefVerifyReason,
   type CaptureMethodVocabStatus,
   type ContentCanonicalizationStatus,
@@ -345,5 +347,25 @@ export function readingsOf(
   }
   if (result.contentProfile) add('#16', 'contentProfile', result.contentProfile.status, CONTENT_PROFILE[result.contentProfile.status]);
   if (result.systemPrompt) add('#17', 'systemPrompt', result.systemPrompt.status, SYSTEM_PROMPT[result.systemPrompt.status]);
+  return out;
+}
+
+/**
+ * The readings of one attestation checked with no target record (typedstandards#120),
+ * from verify-core's per-node check: integrity and signature, then, on a node that is
+ * intact and signed, its signer and each required §8.12.1 field it lacks. A
+ * publisher-only node reads `not_checked`, since that rule compares it with the target;
+ * but a did:key binds by derivation alone, so one the signing key does not derive
+ * reads `key_unbound` for every type.
+ */
+export function attestationReadings(check: AttestationCheck, signerIdentifier: string): Reading[] {
+  const out: Reading[] = [];
+  const add = (field: string, status: string, tier: Tier) => out.push({ check: '#10', field: `attestation.${field}`, status, tier });
+  add('nodeId', String(check.nodeIdMatches), LIFECYCLE_NODE_ID[String(check.nodeIdMatches) as 'true' | 'false']);
+  add('signature', String(check.signatureValid), LIFECYCLE_SIGNATURE[String(check.signatureValid) as keyof typeof SIGNATURE]);
+  if (!check.nodeIdMatches || check.signatureValid !== true) return out;
+  const status = check.status === 'not_checked' && isKeyDerivedIdentifier(signerIdentifier) && !check.keyBound ? 'key_unbound' : check.status;
+  add('signer', status, ATTESTATION_AUTHORIZATION[status]);
+  for (const missing of check.missingFields) add(missing, 'missing_required_field', LIFECYCLE_MISSING_FIELD.names_publisher);
   return out;
 }

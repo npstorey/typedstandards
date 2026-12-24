@@ -1,7 +1,7 @@
-// `attest` (typedstandards#113 G0 D10 as corrected): an attestation/supersedes,
-// revises, corroborates or contradicts node for a target record, signed on the same
-// key path as `sign` and `withdraw`. `withdraws` stays `withdraw`'s; `reinstates`
-// and `endorses` are not signed here.
+// `attest` (typedstandards#113 G0 D10 as corrected; #120): an attestation/supersedes,
+// revises, reinstates, corroborates or contradicts node for a target record, signed on
+// the same key path as `sign` and `withdraw`. `withdraws` stays `withdraw`'s;
+// `endorses` is not signed here.
 
 import {
   buildAttestationNode,
@@ -54,7 +54,7 @@ export async function attestCommand(values: AttestValues, io: Io): Promise<JsonO
   }
 
   // Before printing, verify-core's per-node check reads the node as a verifier
-  // would. A publisher-only node (supersedes, revises) is checked against the
+  // would. A publisher-only node (supersedes, revises, reinstates) is checked against the
   // seed's own key as the target record's signing key and the node's identifier as
   // the target's signer, as `withdraw` does; an any-with-binding node
   // (corroborates, contradicts) with no registry. Integrity and the signature must

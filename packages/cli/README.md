@@ -181,7 +181,8 @@ typedstandards attest --input <file|->
 ```
 
 Signs an `attestation/supersedes/v1`, `attestation/revises/v1`,
-`attestation/corroborates/v1` or `attestation/contradicts/v1` on the same key path.
+`attestation/reinstates/v1`, `attestation/corroborates/v1` or
+`attestation/contradicts/v1` on the same key path.
 The input is one JSON object naming `type`, `targetNodeId` (the record's envelope
 hash), `signer` and that type's payload (spec §8.12.1):
 
@@ -189,6 +190,7 @@ hash), `signer` and that type's payload (spec §8.12.1):
 |---|---|---|
 | `attestation/supersedes/v1` | `successorNodeId`, the new record's envelope hash | publisher-only; the record reads `superseded` |
 | `attestation/revises/v1` | `successorNodeId`, this revision's envelope hash | publisher-only; the status does not change |
+| `attestation/reinstates/v1` | `priorWithdrawalNodeId`, the `nodeId` that `withdraw` printed; `reason`, optional, a non-empty string | publisher-only; the withdrawn record reads `active` |
 | `attestation/corroborates/v1` | `scope`, a non-empty string; `reasoning`, optional, a string or an object | any signer with a bound key |
 | `attestation/contradicts/v1` | `scope`; `reasoning`, optional | any signer with a bound key |
 
@@ -206,7 +208,7 @@ For example:
 It may also name `packageId`, `createdAt` and `signingKeyId`, filled as for `sign`
 when absent. Each type takes only its own fields: any other key exits 2 and names it.
 `withdraws` is `withdraw`'s. `endorses` is not signed: it stays reserved until the
-specification defines its role check. `reinstates` is not signed by this version.
+specification defines its role check.
 
 `attest` verifies the node offline with verify-core's `checkAttestationNode` before
 printing `{node, nodeId, signature}`, the shape `view` carries. The node's integrity
@@ -215,10 +217,16 @@ one naming another key exits 1 with nothing on stdout. Any other identifier prin
 A publisher-only node is checked with the seed's key as the record's; an
 any-with-binding node is checked with no trust registry, so a non-`did:key`
 identifier reads `key_unbound` (attention), printed on stderr, exit 0: a verifier binds
-it only through a registry fetched from its declared URL. A `supersedes` moves the
-record's status only when `signer.identifier` is the record's own and a verifier can
+it only through a registry fetched from its declared URL. A `supersedes` or a
+`reinstates` moves the record's status only when `signer.identifier` is the record's own and a verifier can
 bind the signing key to it: by derivation for a `did:key`, and otherwise through the
 record's own signing key or a registry fetched from its declared URL.
+
+**The pointer is not compared.** A `reinstates` must carry `priorWithdrawalNodeId`, but
+no command here compares it with the withdrawals a record carries. A record's status
+comes from its latest lifecycle attestation, by `createdAt`, that its own signer made. So a
+`reinstates` whose pointer names some other node still returns the record to `active`. One
+whose `targetNodeId` names another record changes nothing for this one.
 
 ### `view`
 
@@ -240,8 +248,8 @@ view's `lifecycleAttestations` unchanged; `--withdrawal` is an alias, and both m
 given. Each node must target this record. `view` carries a node of any type except
 `corroborates`, `contradicts` and `endorses`; each of those exits 2, since this version
 carries no claim-to-claim node in a view. `withdraw` signs `withdraws`, and `attest`
-signs `supersedes` and `revises`. No command here signs the other types `view` carries,
-`reinstates`, `publishes` and `locatedAt` among them: another tool makes those, such as
+signs `supersedes`, `revises` and `reinstates`. No command here signs the other types
+`view` carries, `publishes` and `locatedAt` among them: another tool makes those, such as
 one that calls produce-core's `buildAttestationNode` and `signEnvelopeHash`.
 
 The view's `lifecycle` is what verify-core's `verifyLifecycleChain` reads from the
@@ -290,6 +298,32 @@ typedstandards verify --input view.json                          # the package i
 typedstandards verify --input view.json --package package.json   # the package's own file
 ```
 
+**One attestation on its own.** `--input` also takes one attestation, `{node, nodeId,
+signature}`, as `withdraw` and `attest` print it. `verify` checks that the node is
+unaltered and that its signature is valid. It does not have the record the attestation
+is about, so it cannot check that record, and usually cannot tell whether the signer was
+allowed to make the attestation. **`ok: true` then means only that nothing failed.** The
+output says what was not checked, in `notChecked` and on stderr:
+
+```json
+{
+  "ok": true,
+  "nodeId": "<the attestation's nodeId>",
+  "failures": [],
+  "notChecked": [
+    "the target record <targetNodeId>",
+    "whether the signer was allowed to make this attestation"
+  ]
+}
+```
+
+The second line is absent only when the signer's rule can be settled without the record: a
+`corroborates` or a `contradicts` whose signer is a `did:key`. To check the target and the
+authorization of a lifecycle attestation, build a view that carries it and verify that.
+`notChecked` is in the JSON for a lone attestation only; for a record or a view those lines
+are on stderr. `--json` adds `checks`, verify-core's `checkAttestationNode` result.
+`--package` and `--blob` do not apply to an attestation and exit 2.
+
 **The exit rule.** `verify` exits 1 when any check reads **alarm** on
 typedstandards.org's verifier, and 0 otherwise. The tiers are copied from the site's
 `apps/web/src/lib/trust-signal.ts` at `0bb0527`, table by table, and a test in this
@@ -312,7 +346,7 @@ package compares the copy with the site's file:
 no registry was consulted for (`registry_unavailable`; `verify` runs offline), a
 referenced file that was not supplied, and a log entry named with no inclusion proof.
 A line that begins `not checked offline:` names something offline verification did
-not check. Exit 0 means the record is intact and signed, and that no check
+not check. For a record or a view, exit 0 means the record is intact and signed, and that no check
 contradicts it. It does not mean a registry vouches for the key: that is
 `checks.keyTrust` in `--json`. A withdrawn record still verifies; its status
 is `lifecycle.status`.
@@ -375,7 +409,7 @@ no transparency-log entry; an index does not require either (§8.15.4 rule 5).
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | verification failed: `sign`'s, `declare`'s, `withdraw`'s or `attest`'s own result, `view`'s input, or `verify`'s record |
+| 1 | verification failed: `sign`'s, `declare`'s, `withdraw`'s or `attest`'s own result, `view`'s input, or `verify`'s record or attestation |
 | 2 | usage or input error |
 | 3 | the signing seed's variable is missing or malformed |
 | 4 | internal error |

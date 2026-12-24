@@ -9,6 +9,7 @@
 import {
   ATTESTATION_CONTRADICTS,
   ATTESTATION_CORROBORATES,
+  ATTESTATION_REINSTATES,
   ATTESTATION_REVISES,
   ATTESTATION_SUPERSEDES,
   ATTESTATION_WITHDRAWS,
@@ -110,12 +111,14 @@ const ATTEST_COMMON_FIELDS = {
 } as const satisfies Partial<Record<keyof AttestationInput, Kind>>;
 
 const SUCCESSOR_PAYLOAD = { fields: { successorNodeId: 'string' }, required: ['successorNodeId'] } as const;
+const REINSTATES_PAYLOAD = { fields: { priorWithdrawalNodeId: 'string', reason: 'string' }, required: ['priorWithdrawalNodeId'] } as const;
 const CLAIM_PAYLOAD = { fields: { scope: 'string', reasoning: 'string|object' }, required: ['scope'] } as const;
 
 /** The sub-types `attest` signs, and each one's payload (spec §8.12.1). */
 export const ATTEST_PAYLOADS = {
   [ATTESTATION_SUPERSEDES]: SUCCESSOR_PAYLOAD,
   [ATTESTATION_REVISES]: SUCCESSOR_PAYLOAD,
+  [ATTESTATION_REINSTATES]: REINSTATES_PAYLOAD,
   [ATTESTATION_CORROBORATES]: CLAIM_PAYLOAD,
   [ATTESTATION_CONTRADICTS]: CLAIM_PAYLOAD,
 } as const satisfies Record<string, { fields: Partial<Record<keyof AttestationInput, Kind>>; required: readonly (keyof AttestationInput)[] }>;
@@ -324,6 +327,10 @@ export function checkAttestInput(value: unknown): JsonObject & { type: AttestTyp
   if ('successorNodeId' in value && !HEX_64.test(value['successorNodeId'] as string)) {
     throw usageError('successorNodeId must be the successor record\'s envelope hash: 64 lowercase hex characters');
   }
+  if ('priorWithdrawalNodeId' in value && !HEX_64.test(value['priorWithdrawalNodeId'] as string)) {
+    throw usageError('priorWithdrawalNodeId must be the withdrawal\'s nodeId: 64 lowercase hex characters');
+  }
+  if ('reason' in value && (value['reason'] as string).trim() === '') throw usageError('reason must not be empty');
   if ('scope' in value && (value['scope'] as string).trim() === '') throw usageError('scope must not be empty');
   checkSigner(value['signer'] as JsonObject, '');
   return value as JsonObject & { type: AttestType };
