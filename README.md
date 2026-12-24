@@ -18,8 +18,7 @@ This is an npm-workspaces monorepo.
 > [`@typedstandards/host-core`](packages/host-core) — **and** the
 > typedstandards.org site at [`apps/web`](apps/web), which serves the
 > client-side `/verify` verifier, `/roadmap`, and the host directory at
-> `/.well-known/typed-host-directory.json`. The "later phase" note below
-> predates that and is retained pending a fuller README revision.
+> `/.well-known/typed-host-directory.json`.
 
 ## The host directory
 
@@ -103,8 +102,8 @@ its own, and offers the roster to re-resolve it elsewhere in one click.
 | [`packages/cli`](packages/cli) | [`@typedstandards/cli`](https://www.npmjs.com/package/@typedstandards/cli) — the `typedstandards` command: signs, withdraws, attests to, builds a commitment view for and verifies records, through `produce-core` and `verify-core`. JSON in, JSON out; the signing seed comes from one environment variable. |
 | [`packages/host-core`](packages/host-core) | [`@typedstandards/host-core`](https://www.npmjs.com/package/@typedstandards/host-core) — serve signed records from a static host: builds the bundles, the key registry and a versioned index from what the CLI's `sign` and `withdraw` print, checks and verifies what is served offline, prints verifier links and badge snippets, and applies a display policy. Holds no key. |
 
-Apps (the typedstandards.org Next.js site and its `/verify` client-side verifier)
-land in a later phase under `apps/`.
+[`apps/web`](apps/web) is the typedstandards.org Next.js site, with its client-side
+`/verify` verifier. It is not published to npm.
 
 ## Develop
 
@@ -121,15 +120,21 @@ npm run build --workspace @typedstandards/verify-core
 npm run test  --workspace @typedstandards/verify-core
 ```
 
-## Publishing `@typedstandards/verify-core`
+## Publishing
 
-The package publishes to the public npm registry under the `@typedstandards`
-scope. Requires the `typedstandards` npm org and `npm login`:
+[`scripts/publish.mjs`](scripts/publish.mjs) publishes the packages above to the public
+npm registry, in dependency order; a version already on npm is read back and not published
+again. The owner runs it, logged in to npm, from a detached worktree at the release PR's
+merge commit:
 
 ```sh
-npm run build --workspace @typedstandards/verify-core
-npm publish   --workspace @typedstandards/verify-core   # publishConfig.access = public
+node scripts/publish.mjs --merged <sha> --dry-run        # first; publishes nothing
+node scripts/publish.mjs --merged <sha>
+node scripts/publish.mjs --merged <sha> --readback-only  # after a publish the registry has not shown yet
 ```
+
+`<sha>` is the full 40-character merge commit. The script's header lists every check that
+stops it. Do not run `npm publish` directly: it skips those checks.
 
 ## Contact routing
 

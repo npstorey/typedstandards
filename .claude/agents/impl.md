@@ -43,6 +43,7 @@ in CLAUDE.md, concretely:
   `npm run lint --workspace @typedstandards/produce-core`,
   `node --test scripts/check-dependency-budget.test.mjs`, `npm run check:budgets`,
   `node --test scripts/engines-floor.test.mjs`, `node --test scripts/publish.test.mjs`,
+  `node --test scripts/published-packages-docs.test.mjs`,
   `node --test scripts/claude-md-gate-list.test.mjs`.
   Run `npm ci` at the repo root first: a stale `node_modules`, or a verify-core dist
   built from older source, produces failures that look like code defects;
