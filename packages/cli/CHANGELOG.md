@@ -5,6 +5,18 @@ refer to the Typed Standards specification §9.2 verification sequence.
 
 ## Unreleased
 
+- **`verify` follows checks #14 and #15 of the specification (§9.2, §8.3.3). Some records that
+  exited 0 now exit 1:**
+  - **Check #15:** a record whose `metadata.captureMethod` is not in the vocabulary of its Producer
+    Profile, an empty value or one that is not a string included. A profile that cannot be resolved, and
+    a record with no capture method, read as before.
+  - **Checks #5 and #14:** a view whose own `trustRegistry` lists the signing key as `revoked`; lists it
+    as `deprecated` before the record's own `metadata.createdAt`; or records another identity for it.
+- **A carried `trustRegistry` never vouches for a key.** With one that refuses nothing, the JSON and the
+  exit code are what they are without it, and stderr has one more line, which says what the registry
+  lists and that it adds nothing. The README lists the cases.
+- **`sign` and `view` exit 1 on a record whose capture method is outside its profile's vocabulary**, since
+  each verifies the record before it prints.
 - **`attest` signs `attestation/reinstates/v1` (typedstandards#120).** `priorWithdrawalNodeId` is
   required, 64 lowercase hex characters, and `reason` is optional; without the pointer the command exits
   2. The rules for a `did:key` signer are the ones the other types have. The pointer is not compared with
@@ -14,7 +26,7 @@ refer to the Typed Standards specification §9.2 verification sequence.
   does not verify, and 2 for input that is not one signed attestation. The target record is not checked, and
   the signer's authorization usually is not: `notChecked` in the JSON and `not checked offline:` lines on
   stderr say which. Such an input exited 2 before.
-- **The JSON for a record or a commitment view is unchanged**, and carries no `notChecked`. The error for an
+- **The JSON for a record or a commitment view keeps its shape**, and carries no `notChecked`. The error for an
   input `verify` does not recognize now names the attestation as well.
 
 ## 0.4.2 — 2026-12-23

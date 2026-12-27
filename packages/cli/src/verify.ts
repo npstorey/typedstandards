@@ -4,14 +4,15 @@
 // checks its own result with it before printing, `view` checks the record it is
 // asked to serve, and `verify` reports it. verify-core's `verifyRecord` runs the
 // checks with the offline fetcher and no trust registry; the lifecycle comes from
-// the carried withdrawals through `verifyLifecycleChain`.
+// the carried withdrawals through `verifyLifecycleChain`. A trust registry the file
+// carries is read after them, and only to refuse a record (carried-registry.ts).
 //
 // `verify` also reads the commitment view a host serves (typedstandards#166):
 // produce-core's `buildCommitmentView` with the host's additions. Its RFC 3161 token
 // and log inclusion proof go to verify-core, which checks them offline (#7, #8).
 // Its log entry id does not: checking that entry's hash against the record needs
-// the log, so `verify` reports it as not checked. What else a host adds is its own
-// unsigned statement, accepted and not read.
+// the log, so `verify` reports it as not checked. What else a host adds, the trust
+// registry excepted, is its own unsigned statement, accepted and not read.
 //
 // `verify` also reads one attestation on its own, as `withdraw` and `attest` print it
 // (typedstandards#120), through verify-core's `checkAttestationNode`. It holds no target
@@ -19,6 +20,7 @@
 // checked: on stderr, and in the JSON, which carries `notChecked` for this input only.
 
 import {
+  PROFILE_CAPTURE_VOCAB,
   checkAttestationNode,
   isBlobRef,
   isKeyDerivedIdentifier,
@@ -28,11 +30,13 @@ import {
   verifyRecord,
   type BlobRef,
   type BlobRefField,
+  type CaptureMethodVocabCheck,
   type LifecycleResolution,
   type RekorInclusionProof,
   type VerifyResult,
   type VerifySignatureEnvelope,
 } from '@typedstandards/verify-core';
+import { readCarriedRegistry } from './carried-registry.ts';
 import { EXIT, usageError } from './errors.ts';
 import { isObject, readBytes, readJson, type JsonObject } from './input.ts';
 import type { Io } from './io.ts';
@@ -52,6 +56,8 @@ export interface Verdict {
   refused: string[];
   /** What the record carried that offline verification does not check. */
   notChecked: string[];
+  /** What a trust registry carried in the file says, and what that does to the verdict. */
+  notes: string[];
 }
 
 /** A commitment view's proofs, as verify-core takes them (checks #7 and #8). */
@@ -72,6 +78,20 @@ export interface RecordToVerify {
   proofs?: CarriedProofsInput;
   /** The view's transparency-log entry id, which is not checked offline. */
   rekorEntryId?: string;
+  /** The trust registry the view carries, as it is; it can only refuse the record. */
+  trustRegistry?: unknown;
+}
+
+/**
+ * Check #15 (spec §9.2) on a `metadata.captureMethod` that is present: an empty string,
+ * or a value that is not a string, is in no profile's vocabulary. An absent or null
+ * label, and a profile that cannot be resolved, keep verify-core's reading.
+ */
+function captureMethodCheck(pkg: JsonObject, check: CaptureMethodVocabCheck | null): CaptureMethodVocabCheck | null {
+  const metadata = pkg['metadata'];
+  const value = isObject(metadata) ? metadata['captureMethod'] : undefined;
+  if (check?.status !== 'no_capture_method' || value === undefined || value === null) return check;
+  return Object.hasOwn(PROFILE_CAPTURE_VOCAB, check.profileType) ? { ...check, status: 'captureMethod_unknown' } : check;
 }
 
 export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Verdict> {
@@ -84,10 +104,19 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     record.carried.length > 0
       ? verifyLifecycleChain(record.carried, record.packageHash, signerId, { targetPublicKey: record.signature.publicKey })
       : undefined;
-  const checks = await (io.verifyRecord ?? verifyRecord)(
+  const verified = await (io.verifyRecord ?? verifyRecord)(
     { package: record.package, packageHash: record.packageHash, signature: record.signature, ...record.proofs },
     { registry: undefined, fetch: offline.fetch, ...(lifecycleResolution ? { lifecycleResolution } : {}) },
   );
+  const { notes, ...refusals } =
+    record.trustRegistry === undefined
+      ? { notes: [] }
+      : readCarriedRegistry(record.trustRegistry, {
+          package: record.package,
+          signature: record.signature,
+          ...(verified.rfc3161?.verified ? { timestampedAt: verified.rfc3161.genTime } : {}),
+        });
+  const checks: VerifyResult = { ...verified, captureMethodVocab: captureMethodCheck(record.package, verified.captureMethodVocab), ...refusals };
   const readings = readingsOf(
     checks,
     record.carried,
@@ -105,14 +134,16 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     lifecycle: checks.lifecycle,
     refused: offline.refused,
     notChecked: record.rekorEntryId !== undefined ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
+    notes,
   };
 }
 
 const describe = (r: Reading) => `${r.check} ${r.field}: ${r.status} (${r.tier})`;
 
 /** Print what a verdict found that is not plain success, on stderr. */
-export function reportVerdict(io: Io, command: string, verdict: Pick<Verdict, 'failures' | 'attention' | 'refused' | 'notChecked'>): void {
+export function reportVerdict(io: Io, command: string, verdict: Pick<Verdict, 'failures' | 'attention' | 'refused' | 'notChecked' | 'notes'>): void {
   for (const r of [...verdict.failures, ...verdict.attention]) io.stderr(`typedstandards ${command}: ${describe(r)}\n`);
+  for (const note of verdict.notes) io.stderr(`typedstandards ${command}: ${note}\n`);
   for (const url of new Set(verdict.refused)) io.stderr(`typedstandards ${command}: not checked offline: ${url}\n`);
   for (const what of verdict.notChecked) io.stderr(`typedstandards ${command}: not checked offline: ${what}\n`);
 }
@@ -315,7 +346,7 @@ function verifyAttestation(values: VerifyValues, value: JsonObject, io: Io): { d
     `the target record${typeof target === 'string' ? ` ${target}` : ''}`,
     ...(settled ? [] : ['whether the signer was allowed to make this attestation']),
   ];
-  reportVerdict(io, 'verify', { failures, attention: readings.filter((r) => r.tier === 'attention'), refused: [], notChecked });
+  reportVerdict(io, 'verify', { failures, attention: readings.filter((r) => r.tier === 'attention'), refused: [], notChecked, notes: [] });
   const ok = failures.length === 0;
   return {
     document: { ok, nodeId: check.nodeId, failures: documentFailures(failures), notChecked, ...(values.json ? { checks: check } : {}) },
@@ -358,6 +389,8 @@ export async function verifyCommand(values: VerifyValues, io: Io): Promise<{ doc
         return checkCarriedNode(withoutHostFlags(c, where), where);
       }),
       ...viewProofs(value),
+      // `null` is a view that carries none.
+      trustRegistry: value['trustRegistry'] ?? undefined,
     };
   } else if ('node' in value || 'nodeId' in value) {
     return verifyAttestation(values, value, io);

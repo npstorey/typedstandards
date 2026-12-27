@@ -3,8 +3,9 @@
 // or named with `--package`. Checks #7 and #8 run offline through verify-core from
 // the view's RFC 3161 token and log inclusion proof. The view's transparency-log
 // entry id is not passed to verify-core offline, and its hash is reported as not
-// checked. A carried attestation's `hasTimestamp` and `hasRekor`, `trustRegistry`,
-// `signerIdentity` and `trustRegistryUrlLegacy` are accepted and not read.
+// checked. A carried attestation's `hasTimestamp` and `hasRekor`, `signerIdentity` and
+// `trustRegistryUrlLegacy` are accepted and not read; `trustRegistry` can only refuse
+// the record (carried-registry.test.ts).
 //
 // The real-proof fixture is a platform-signed layout node a host serves, and its
 // proofs (fixtures/host-served/README.md).
@@ -205,15 +206,16 @@ test('a carried attestation\'s hasTimestamp and hasRekor are accepted, and no ou
   assert.match(bad.err, /lifecycleAttestations\[0\]\.hasRekor must be a boolean/);
 });
 
-test('trustRegistry, as a host serves it beside the package, is accepted and not read', async () => {
+test('trustRegistry, as a host serves it beside the package, does not vouch for the key it lists', async () => {
   const view = await hostServed();
-  // A registry that would make the key active if verify read it.
+  // Fetched from the declared URL, this registry would make the key active.
   view['trustRegistry'] = {
     keys: [{ kid: layout.signature.kid, publicKey: layout.signature.publicKey, status: 'active', activatedAt: '2026-01-01T00:00:00Z', deprecatedAt: null, revokedAt: null }],
   };
   const r = await verify({ 'view.json': view }, ['--input', 'view.json', '--json']);
   assert.equal(r.code, EXIT.ok, r.err);
   assert.equal((r.json()['checks'] as { keyTrust: { status: string } }).keyTrust.status, 'registry_unavailable');
+  assert.match(r.err, /lists the signing key as active\. A registry carried in the file cannot vouch for a key/);
 });
 
 test('host-core\'s served bundles, which carry trustRegistry, verify', async () => {
