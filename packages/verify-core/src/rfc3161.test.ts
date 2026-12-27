@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { verifyRfc3161Timestamp } from './index.ts';
 import { generateKeyPairSync } from 'node:crypto';
-import { readNode, children, parseCertificate, OID_EKU_TIMESTAMPING, type TsaRootAnchor } from './index.ts';
+import { readNode, children, parseCertificate, FREETSA_ROOT_ANCHORS, OID_EKU_TIMESTAMPING, type DerNode, type TsaRootAnchor } from './index.ts';
 
 const load = (f: string) =>
   JSON.parse(readFileSync(new URL(`./__fixtures__/${f}`, import.meta.url), 'utf8')) as {
@@ -399,4 +399,87 @@ test('#100: bound token whose chain has a link signed with an algorithm the vali
   // A link whose RSA signature does not verify keeps chain_signature_invalid.
   const relinked = await verifyRfc3161Timestamp(withLeafNotBefore(fx.tokenB64, '260215194421Z'), fx.expectedHashHex);
   assert.equal(relinked.reason, 'chain_signature_invalid');
+});
+
+// --- What binds a token to its content, its signing certificate and its root ---------------
+//
+// Each token below is `rfc3161-token.json` with bytes overwritten in place, every length kept.
+
+/** The token with one TSTInfo field overwritten. The TSA signature covers signedAttrs, which
+ *  holds the TSTInfo's digest, so the signature itself still verifies. */
+function withTstField(pick: (raw: Uint8Array, fields: DerNode[]) => DerNode, value: Uint8Array): string {
+  const raw = tokenBytes(fx.tokenB64);
+  const encap = signedDataKids(raw).find((c) => c.tag === 0x30)!;
+  const octets = children(raw, children(raw, encap)[1])[0];
+  const field = pick(raw, children(raw, readNode(raw, octets.contentStart)));
+  assert.equal(field.contentEnd - field.contentStart, value.length);
+  raw.set(value, field.contentStart);
+  return b64(raw);
+}
+
+/** The token with one byte of its timestamping certificate changed. */
+function withLeafByte(at: (raw: Uint8Array, leaf: DerNode) => number, change: (byte: number) => number): string {
+  const raw = tokenBytes(fx.tokenB64);
+  const certs = signedDataKids(raw).find((c) => c.tag === 0xa0)!;
+  const leaf = children(raw, certs).find((n) => parseCertificate(raw, n).ekus.includes(OID_EKU_TIMESTAMPING))!;
+  const i = at(raw, leaf);
+  raw[i] = change(raw[i]);
+  return b64(raw);
+}
+
+test('check #7: a token whose TSTInfo is not the one its TSA signed is content_not_bound, for its hash and for its time', async () => {
+  const otherHash = 'ab'.repeat(32);
+  const cases: Array<[string, string]> = [
+    [withTstField((raw, fields) => children(raw, fields[2])[1], Buffer.from(otherHash, 'hex')), otherHash],
+    // A time inside the signing certificate's validity.
+    [withTstField((_raw, fields) => fields.find((c) => c.tag === 0x18)!, Buffer.from('20260301000000Z', 'latin1')), fx.expectedHashHex],
+  ];
+  for (const [token, hash] of cases) {
+    const r = await verifyRfc3161Timestamp(token, hash);
+    assert.equal(r.imprintMatches, true);
+    assert.equal(r.contentBound, false);
+    assert.equal(r.verified, false);
+    assert.equal(r.reason, 'content_not_bound');
+  }
+});
+
+test('check #7: a token with no certificate for timestamping is eku_not_timestamping', async () => {
+  // id-kp-timeStamping is 1.3.6.1.5.5.7.3.8; with a last byte of 3 it is id-kp-codeSigning.
+  const oid = Buffer.from('06082b06010505070308', 'hex');
+  const token = withLeafByte(
+    (raw, leaf) => {
+      const at = Buffer.from(raw).indexOf(oid, leaf.start);
+      assert.ok(at > 0 && at < leaf.end);
+      return at + oid.length - 1;
+    },
+    () => 0x03,
+  );
+  const r = await verifyRfc3161Timestamp(token, fx.expectedHashHex);
+  assert.equal(r.contentBound, true);
+  assert.equal(r.ekuTimestamping, false);
+  assert.equal(r.verified, false);
+  assert.equal(r.reason, 'eku_not_timestamping');
+});
+
+test('check #7: a token whose signing certificate names an issuer it does not carry is chain_incomplete', async () => {
+  // TBSCertificate: [0] version, serialNumber, signature, issuer.
+  const token = withLeafByte((raw, leaf) => children(raw, children(raw, leaf)[0])[3].contentEnd - 1, (byte) => byte ^ 0x01);
+  const r = await verifyRfc3161Timestamp(token, fx.expectedHashHex);
+  assert.equal(r.signatureValid, true, 'the chain is the only fault');
+  assert.equal(r.chainVerified, false);
+  assert.equal(r.verified, false);
+  assert.equal(r.reason, 'chain_incomplete');
+});
+
+test('check #7: a pinned root is matched by the value of its key, so another key of the same length is untrusted_root', async () => {
+  const pinned = Buffer.from(FREETSA_ROOT_ANCHORS[0].rootKeyDer, 'base64');
+  const other = Buffer.from(pinned);
+  other[100] ^= 0x01; // one bit of the modulus
+  assert.equal(other.length, pinned.length);
+  const r = await verifyRfc3161Timestamp(fx.tokenB64, fx.expectedHashHex, [{ name: 'same-size-root', rootKeyDer: b64(other) }]);
+  assert.equal(r.signatureValid, true, 'the token itself is unchanged');
+  assert.equal(r.chainVerified, false);
+  assert.equal(r.verified, false);
+  assert.equal(r.reason, 'untrusted_root');
+  assert.equal(r.tsa, undefined, 'no pinned authority is named');
 });

@@ -272,6 +272,15 @@ test('requiresAdversarialEvalOnPublication: true, false, and the object with a s
   }
 });
 
+test('a score floor of 0 is carried as 0: null is the value that means no floor', async () => {
+  const { buildHostNode } = await load();
+  const build = (minOverallScore: number | null) =>
+    buildHostNode({ ...goldenInput(), requiresAdversarialEvalOnPublication: { required: true, minOverallScore, minEvaluatorBindingTier: null } });
+  const zero = build(0);
+  assert.deepEqual(zero.node['requiresAdversarialEvalOnPublication'], { required: true, minOverallScore: 0, minEvaluatorBindingTier: null });
+  assert.notEqual(zero.nodeId, build(null).nodeId);
+});
+
 test('address fields and retention are strings whose form is not checked; claimTypesServed may be empty', async () => {
   const { buildHostNode } = await load();
   const { node } = buildHostNode({

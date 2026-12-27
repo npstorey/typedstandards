@@ -171,6 +171,17 @@ test('an UNRECOGNIZED anchor set fails the checkpoint (no silent pass)', () => {
   assert.equal(r.reason, 'checkpoint_unknown_anchor');
 });
 
+test('check #8: a checkpoint with no signature line is not verified', () => {
+  const proof = freshProof();
+  proof.checkpoint = `${proof.checkpoint.split('\n\n')[0]}\n\n`;
+  assert.deepEqual(parseRekorCheckpoint(proof.checkpoint)?.signatures ?? [], []);
+
+  const r = verifyRekorInclusion(fixture.body, proof);
+  assert.equal(r.inclusionVerified, true, 'the proof itself is untouched');
+  assert.equal(r.checkpointVerified, false);
+  assert.equal(r.reason, 'checkpoint_unknown_anchor');
+});
+
 test('parseRekorCheckpoint: extracts origin, size, 32-byte root, and a key hint', () => {
   const c = parseRekorCheckpoint(fixture.inclusionProof.checkpoint);
   assert.ok(c, 'checkpoint should parse');

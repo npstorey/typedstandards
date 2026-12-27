@@ -371,6 +371,25 @@ test('a link signed by the WRONG key fails closed (link_signature_invalid)', asy
   assert.equal(r.reason, 'link_signature_invalid');
 });
 
+test('every link is checked: an intermediate its issuer did not sign fails closed (link_signature_invalid)', async () => {
+  const root = makeRoot();
+  const leaf = makeLeaf({ issuerCN: 'test-int', issuerPrivateKey: intKp.privateKey });
+  const intermediate = (signedBy: KeyObject) =>
+    mint({
+      subjectCN: 'test-int',
+      issuerCN: 'test-root',
+      subjectKey: intKp.publicKey,
+      issuerPrivateKey: signedBy,
+      notBefore: NOW - YEAR,
+      notAfter: NOW + YEAR,
+      isCA: true,
+      keyUsage: KU_KEYCERTSIGN,
+    });
+  const verify = (int: X509Cert) => verifyCertChainToAnchor([leaf, int, root], leaf, [anchorOf(rootKp)], NOW);
+  assert.equal((await verify(intermediate(rootKp.privateKey))).ok, true, 'control: the root signed it');
+  assert.deepEqual(await verify(intermediate(strangerKp.privateKey)), { ok: false, reason: 'link_signature_invalid' });
+});
+
 test('a missing issuer (leaf with no matching CA) fails closed (issuer_not_found)', async () => {
   const root = makeRoot();
   const leaf = makeLeaf();

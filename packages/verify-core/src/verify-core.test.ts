@@ -19,6 +19,10 @@ import {
   verifySignature,
   verifyEvidence,
   verifyKeyTrust,
+  verifyAttestationNode,
+  verifyRecord,
+  sha256Hex,
+  utf8ToBytes,
   recomputePackageHash,
   resolveContentCanonicalization,
   verifyContentHash,
@@ -83,6 +87,21 @@ test('extractRawPublicKey: matches the old node:crypto JWK path on a real key', 
 
 test('extractRawPublicKey: rejects a non-Ed25519 / malformed SPKI', () => {
   assert.throws(() => extractRawPublicKey(b64(Uint8Array.from([0x30, 0x01, 0x00]))));
+});
+
+test('check #2: every byte of the public key\'s Ed25519 prefix is checked', () => {
+  const seed = new Uint8Array(32).fill(7);
+  const der = Uint8Array.from([...ED25519_SPKI_PREFIX, ...ed25519.getPublicKey(seed)]);
+  const hash = 'deadbeef'.repeat(8); // stand-in hex package hash
+  const signature = b64(ed25519ph.sign(new TextEncoder().encode(hash), seed));
+  assert.equal(verifySignature(hash, signature, b64(der), 'Ed25519ph'), true);
+
+  for (let i = 0; i < ED25519_SPKI_PREFIX.length; i++) {
+    const other = Uint8Array.from(der);
+    other[i] ^= 0x1e; // at byte 8 this is the X25519 algorithm identifier (RFC 8410)
+    assert.throws(() => extractRawPublicKey(b64(other)), /not a bare Ed25519 public key/, `prefix byte ${i}`);
+    assert.equal(verifySignature(hash, signature, b64(other), 'Ed25519ph'), false, `prefix byte ${i}`);
+  }
 });
 
 // --- 2. Algorithm dispatch (#111) -----------------------------------------
@@ -447,4 +466,72 @@ test('verifyEvidence: a verified RFC 3161 genTime bounds the deprecated-key (#5)
     fetch: failFetch,
   });
   assert.equal(signedAfterDeprecation.keyTrust?.status, 'deprecated_invalid');
+});
+
+// --- Check #2: a signature that cannot be evaluated is not valid -----------
+
+test('check #2: a signature or key of the wrong length or encoding reads false, in a record and in an attestation node', async () => {
+  const seed = new Uint8Array(32).fill(7);
+  const publicKey = rawToSpkiB64(ed25519.getPublicKey(seed));
+  const pkg = { metadata: { signingKeyId: KID }, output: 'The answer is 42.' };
+  const packageHash = computeEnvelopeHash(pkg);
+  const good = b64(ed25519ph.sign(new TextEncoder().encode(packageHash), seed));
+
+  for (const [signature, key, expected] of [
+    [good, publicKey, true],
+    ['AAAA', publicKey, false],
+    ['!not base64!', publicKey, false],
+    ['AAAA', 'AAAA', false],
+    [good, 'AAAA', false],
+  ] as const) {
+    const envelope = { signature, publicKey: key, algorithm: 'Ed25519ph', kid: KID };
+    const r = await verifyRecord({ package: pkg, packageHash, signature: envelope }, { registry: undefined, fetch: failFetch });
+    assert.equal(r.hashMatch, true);
+    assert.equal(r.signatureValid, expected, `record: ${signature} under ${key}`);
+    assert.equal(verifyAttestationNode(pkg, packageHash, envelope).signatureValid, expected, `node: ${signature} under ${key}`);
+  }
+});
+
+test('check #2: a signature that is present and could not be parsed reads false, and none at all reads null', async () => {
+  const pkg = { metadata: { signingKeyId: KID } };
+  const packageHash = computeEnvelopeHash(pkg);
+  const deps = { registry: undefined, fetch: failFetch };
+
+  const malformed = await verifyRecord({ package: pkg, packageHash, signatureMalformed: true }, deps);
+  assert.equal(malformed.hasSigning, true);
+  assert.equal(malformed.signatureValid, false);
+
+  const unsigned = await verifyRecord({ package: pkg, packageHash }, deps);
+  assert.equal(unsigned.hasSigning, false);
+  assert.equal(unsigned.signatureValid, null);
+});
+
+// --- Check #9: the whole digest is compared --------------------------------
+
+test('check #9: a file whose digest agrees with its reference in the first 8 characters only is a hash_mismatch', async () => {
+  // Two files of one length, chosen for digests that agree in their first 8 hex characters.
+  const named = utf8ToBytes('{"resourceSpans":[],"run":"0093922"}');
+  const other = utf8ToBytes('{"resourceSpans":[],"run":"0100995"}');
+  assert.equal(other.byteLength, named.byteLength);
+  assert.equal(sha256Hex(other).slice(0, 8), sha256Hex(named).slice(0, 8));
+  assert.notEqual(sha256Hex(other), sha256Hex(named));
+
+  const pkg = {
+    trace: { ref: `blob:sha256:${sha256Hex(named)}`, url: 'https://blobs.example.test/trace.json', contentType: 'application/json', size: named.byteLength },
+  };
+  const serving = (body: Uint8Array): FetchLike => async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => JSON.parse(new TextDecoder().decode(body)) as unknown,
+    text: async () => new TextDecoder().decode(body),
+    arrayBuffer: async () => new Uint8Array(body).buffer,
+  });
+  const verifyServing = (body: Uint8Array) =>
+    verifyRecord({ package: pkg, packageHash: computeEnvelopeHash(pkg) }, { registry: undefined, fetch: serving(body) });
+
+  assert.equal((await verifyServing(named)).blobRefsVerified, true);
+  const r = await verifyServing(other);
+  assert.equal(r.blobRefs[0]?.reason, 'hash_mismatch');
+  assert.equal(r.blobRefsVerified, false);
 });

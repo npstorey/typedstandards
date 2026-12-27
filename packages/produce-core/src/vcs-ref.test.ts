@@ -67,6 +67,11 @@ test('legacy: an input with no type carrying vcsRef throws, naming the rule', ()
     () => buildEnvelope({ ...legacy(), vcsRef: VCS_REF }),
     /vcsRef is emitted on v0\.1 envelopes only/,
   );
+  // `ref` and `path` are optional: the two required sub-fields alone are refused as well.
+  assert.throws(
+    () => buildEnvelope({ ...legacy(), vcsRef: { repoUrl: VCS_REF.repoUrl, commitSha: VCS_REF.commitSha } }),
+    /vcsRef is emitted on v0\.1 envelopes only/,
+  );
   // Without vcsRef the legacy input builds, byte-identical to its capture.
   const c = captured('legacy-inline');
   assert.equal(JSON.stringify(buildEnvelope(legacy()).pkg), c.expected.serializedJson);
