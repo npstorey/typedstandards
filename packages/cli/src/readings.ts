@@ -1,8 +1,8 @@
 // How each check's result reads (typedstandards#109 G0 D3). `verify` exits 1 when
 // any check reads `alarm`; `attention` readings print on stderr and do not fail.
 //
-// The tiers are COPIED from typedstandards.org's verifier, so the CLI and the site
-// give one record one verdict: apps/web/src/lib/trust-signal.ts at 0bb0527, the
+// The tiers are COPIED from typedstandards.org's verifier, with one difference, marked
+// at CAPTURE_METHOD_VOCAB below: apps/web/src/lib/trust-signal.ts at 0bb0527, the
 // table named beside each map below. verify-core exports no classification of its
 // own; moving one shared table into verify-core is a candidate for a later core
 // minor (#109 G0 ruling, note 2). Each map is keyed by verify-core's status union,
@@ -184,10 +184,11 @@ const SIGNER_IDENTITY: Record<SignerIdentityCheckStatus, Tier> = {
   key_derived_mismatch: 'alarm',
 };
 
-// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts:912.
+// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts:912, except `captureMethod_unknown`:
+// alarm here (§9.2 check #15), attention there. The parity test names this difference.
 const CAPTURE_METHOD_VOCAB: Record<CaptureMethodVocabStatus, Tier> = {
   ok: 'verified',
-  captureMethod_unknown: 'attention',
+  captureMethod_unknown: 'alarm',
   producerProfile_bundle_unresolved: 'normal',
   no_capture_method: 'normal',
 };
@@ -209,8 +210,8 @@ const SYSTEM_PROMPT: Record<SystemPromptStatus, Tier> = {
 };
 
 /**
- * The copied tables under the site's own export names, for the test that
- * compares them with trust-signal.ts tier by tier.
+ * The tables under the site's own export names, for the test that compares them with
+ * trust-signal.ts tier by tier and names where they differ.
  */
 export const SITE_TABLES = {
   ENVELOPE_INTEGRITY_VERIFIED: ENVELOPE_INTEGRITY.verified,

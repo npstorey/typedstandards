@@ -286,7 +286,7 @@ not pass the log entry id (`rekorEntryId`) to verify-core, since verify-core wou
 fetch that entry from the log and `verify` makes no network request. It prints
 `not checked offline: the log's copy of entry <id>` instead, and in `--json`,
 `checks.rekorVerified` is `null` and `checks.hasRekor` is `false`. It accepts
-and does not read `signerIdentity`, `trustRegistryUrlLegacy`, `trustRegistry`,
+and does not read `signerIdentity`, `trustRegistryUrlLegacy`,
 `evidenceProtocolVersion`, the view's `lifecycle` summary, or a carried attestation's
 `hasTimestamp` and `hasRekor`. Each is the host's statement, not signed, and none
 changes a reading or the output. The package comes inline, as `package`, or from
@@ -297,6 +297,24 @@ curl -sS 'https://<host>/<path of the record's commitment view>' > view.json
 typedstandards verify --input view.json                          # the package inline
 typedstandards verify --input view.json --package package.json   # the package's own file
 ```
+
+**A trust registry carried in the file** (`trustRegistry`) can only refuse the record.
+It is part of the file being checked, so it cannot vouch for a key: with a registry that
+lists the key as active, every reading and the exit code are what they are without it.
+`verify` says on stderr what the registry lists and what that does. It exits 1 when the
+registry:
+
+- lists the signing key as `revoked` (check #5);
+- lists the signing key as `deprecated`, and the record's own `metadata.createdAt` is after
+  `deprecatedAt` (check #5). When the record says it was created earlier, or either time is
+  missing, the record is not refused: nothing shows that it was signed after that;
+- records an identity for the signing key other than the record's `signer.identifier`
+  (check #14). When no entry has the signing key, the entries for its key id are compared,
+  except for a `did:key` signer, whose identifier comes from the key itself.
+
+A status other than `active`, `deprecated` and `revoked`, an entry for the key id with
+another public key (its status), and a `trustRegistry` that is not a list of keys are not
+used. `verify` does not fetch the registry that `trustRegistryUrl` names.
 
 **One attestation on its own.** `--input` also takes one attestation, `{node, nodeId,
 signature}`, as `withdraw` and `attest` print it. `verify` checks that the node is
@@ -324,10 +342,12 @@ authorization of a lifecycle attestation, build a view that carries it and verif
 are on stderr. `--json` adds `checks`, verify-core's `checkAttestationNode` result.
 `--package` and `--blob` do not apply to an attestation and exit 2.
 
-**The exit rule.** `verify` exits 1 when any check reads **alarm** on
-typedstandards.org's verifier, and 0 otherwise. The tiers are copied from the site's
-`apps/web/src/lib/trust-signal.ts` at `0bb0527`, table by table, and a test in this
-package compares the copy with the site's file:
+**The exit rule.** `verify` exits 1 when any check reads **alarm**, and 0 otherwise. The
+tiers are copied from typedstandards.org's verifier
+(`apps/web/src/lib/trust-signal.ts` at `0bb0527`), table by table, with one difference: a
+capture method outside its profile's vocabulary (check #15) reads alarm here and
+attention on the site. A test in this package compares the
+copy with the site's file and names that difference:
 
 | Check | Alarm on | Site table (trust-signal.ts) |
 |---|---|---|
@@ -341,9 +361,10 @@ package compares the copy with the site's file:
 | #9 referenced files | `invalid_ref`, `size_mismatch`, `hash_mismatch` | `BLOB_REF_REASON_SIGNALS`, :678 |
 | #10 carried lifecycle nodes | altered, or a signature that does not verify | `LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS`, :763; `LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS`, :750 |
 | #14 signer identity | `signer_identity_mismatch`, `key_derived_mismatch` | `SIGNER_IDENTITY_SIGNALS`, :855 |
+| #15 capture method | `captureMethod_unknown`: a value that is not in the vocabulary of the record's Producer Profile. A profile that cannot be resolved, or a record with no capture method, does not fail | `CAPTURE_METHOD_VOCAB_SIGNALS`, :912, which reads attention |
 
 **Attention** readings print on stderr and do not fail. Examples: a signer whose key
-no registry was consulted for (`registry_unavailable`; `verify` runs offline), a
+no registry vouches for (`registry_unavailable`; `verify` runs offline), a
 referenced file that was not supplied, and a log entry named with no inclusion proof.
 A line that begins `not checked offline:` names something offline verification did
 not check. For a record or a view, exit 0 means the record is intact and signed, and that no check
