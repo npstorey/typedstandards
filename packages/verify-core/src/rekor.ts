@@ -10,6 +10,7 @@
 
 import { type RekorInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
 import { entryRecordsPackage, readRekorInclusion } from './rekor-binding.ts';
+import { readRekorTime, type RekorTimeCheck } from './rekor-time.ts';
 import type { FetchLike } from './types.ts';
 
 export interface RekorVerifyResult {
@@ -19,7 +20,10 @@ export interface RekorVerifyResult {
    *  no entry could be read from the log. */
   reason?: 'entry_not_this_record' | 'log_unavailable';
   logIndex?: number;
+  /** The time the log's reply states, unchecked. Only `time` says whether it is proved. */
   integratedTime?: number;
+  /** Whether the log's own signature proves that time (spec §8.3.3). */
+  time?: RekorTimeCheck;
   logEntryUrl?: string;
   /** Cryptographic Merkle-inclusion verdict (#119), when the fetched entry carries
    *  an inclusion proof; not verified when the entry does not record this package's
@@ -77,6 +81,16 @@ export async function verifyRekorEntry(
       ...(verified ? {} : { reason: 'entry_not_this_record' as const }),
       logIndex: entry.logIndex,
       integratedTime: entry.integratedTime,
+      time: readRekorTime(
+        entry.body,
+        {
+          rekorIntegratedTime: entry.integratedTime ?? null,
+          rekorSignedEntryTimestamp: entry.verification?.signedEntryTimestamp ?? null,
+          rekorLogIndex: entry.logIndex ?? null,
+        },
+        packageHash,
+        entry.logID ?? null,
+      ),
       logEntryUrl: `https://search.sigstore.dev/?logIndex=${entry.logIndex}`,
       ...(inclusion ? { inclusion } : {}),
     };
@@ -90,5 +104,6 @@ interface RekorLogEntry {
   body: string;
   logIndex?: number;
   integratedTime?: number;
-  verification?: { inclusionProof?: RekorInclusionProof };
+  logID?: string;
+  verification?: { inclusionProof?: RekorInclusionProof; signedEntryTimestamp?: string };
 }

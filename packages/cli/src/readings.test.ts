@@ -62,6 +62,7 @@ function clean(): VerifyResult {
     rekorVerified: null,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorTime: { status: 'absent' },
     rekorCheck: { status: 'absent' },
     hasRekor: false,
     hasTimestamp: false,

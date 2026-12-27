@@ -3,13 +3,14 @@
 // The rule: a time bounds the signing time only when its own check holds for this
 // record. The time of a transparency-log entry counts, and is returned as
 // `rekorIntegratedTime`, only when the entry records this package's hash (check #8,
-// `rekorVerified`). The time of an RFC 3161 token counts only when the token
+// `rekorVerified`) and the log's own signature over the time verifies
+// (`rekor-time.test.ts` holds the cases where it does). The time of an RFC 3161 token counts only when the token
 // verifies for this package's hash (check #7, `rfc3161.verified`). `rekorDetails`
 // names the entry the record cites in either case, so a reader can open it.
 //
 // The token is the captured `__fixtures__/rfc3161-token-highs.json` (its
 // `_provenance` gives the capture; its time is 2026-04-16). The log entries are
-// synthetic, in the shape `table-lookups-own-rows.test.ts` uses, served by an
+// synthetic, with no signature over their time, in the shape `table-lookups-own-rows.test.ts` uses, served by an
 // injected fetcher. Nothing here reaches the network.
 
 import { test } from 'node:test';
@@ -97,13 +98,15 @@ function check(options: {
   );
 }
 
-test('check #5: the time of a log entry that records this package’s hash bounds the signing time', async () => {
+test('check #5: a log time with no signature over it does not bound the signing time, though the entry records this package’s hash', async () => {
   const r = await check({ deprecatedAt: '2026-05-01T00:00:00.000Z', log: logServing(PACKAGE_HASH, MARCH) });
   assert.equal(r.rekorVerified, true);
   assert.deepEqual(r.rekorDetails, DETAILS);
-  assert.equal(r.rekorIntegratedTime, MARCH);
-  assert.equal(r.keyTrust?.status, 'deprecated_valid');
-  assert.equal(r.keyTrust?.verified, true);
+  assert.equal(r.rekorCheck.status, 'matched');
+  assert.deepEqual(r.rekorTime, { status: 'not_proved', reason: 'field_missing', fields: ['rekorSignedEntryTimestamp'] });
+  assert.equal(Object.hasOwn(r, 'rekorIntegratedTime'), false);
+  assert.equal(r.keyTrust?.status, 'deprecated_invalid');
+  assert.equal(r.keyTrust?.verified, false);
 });
 
 test('check #5: the time of a log entry bounds the signing time only when the entry records this package’s hash', async () => {
@@ -113,7 +116,7 @@ test('check #5: the time of a log entry bounds the signing time only when the en
   assert.equal(r.keyTrust?.verified, false);
 });
 
-test('verifyRecord returns rekorIntegratedTime only with rekorVerified true, and rekorDetails either way', async () => {
+test('verifyRecord returns no rekorIntegratedTime for an entry of another package, and rekorDetails either way', async () => {
   const r = await check({ deprecatedAt: '2026-05-01T00:00:00.000Z', log: logServing(OTHER_HASH, MARCH) });
   assert.equal(r.rekorVerified, false);
   assert.deepEqual(r.rekorDetails, DETAILS);

@@ -77,6 +77,7 @@ function mkResult(over: Partial<VerifyResult> = {}): VerifyResult {
     rekorDetails: null,
     rekorInclusion: null,
     rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp: true,
     // verify-core sets `rfc3161` whenever a token is present; a verified one is green.
@@ -2404,4 +2405,24 @@ test('#86, widened: an alarm-tier row outside the alarm set — a timestamp that
   );
   assert.equal(pc.headline, 'Commitment verified, with caveats — content private');
   assert.ok(pc.detail.includes('#7 Timestamp'), pc.detail);
+});
+
+test('the log\'s time: a bundle\'s three fields reach verify-core as they are, and row #8 says whether the time is proved', () => {
+  const fields = { rekorIntegratedTime: 1767355200, rekorSignedEntryTimestamp: 'c2lnbmVk', rekorLogIndex: 0 };
+  const commitment = { packageHash: 'ab'.repeat(32), ...fields } as Commitment;
+  const input = buildVerifyInput(commitment, {});
+  assert.deepEqual(
+    { rekorIntegratedTime: input.rekorIntegratedTime, rekorSignedEntryTimestamp: input.rekorSignedEntryTimestamp, rekorLogIndex: input.rekorLogIndex },
+    fields,
+  );
+  const math = (rekorTime: VerifyResult['rekorTime']) => {
+    const result = mkResult({ rekorTime });
+    assert.equal(rollupVerdict(result, DECLARED_META).headline, 'Verified', 'the time changes no headline by itself');
+    return rowOf(buildCheckRows(result, input, commitment, DECLARED_META), '8').math.filter((m) => m.label.startsWith('Log time'));
+  };
+  assert.deepEqual(math({ status: 'absent' }), []);
+  assert.deepEqual(math({ status: 'proved', integratedTime: 1767355200 }), [{ label: 'Log time (signature verified)', value: '2026-01-02T12:00:00.000Z' }]);
+  assert.deepEqual(math({ status: 'not_proved', reason: 'field_missing', fields: ['rekorLogIndex'] }), [
+    { label: 'Log time not proved', value: 'field_missing rekorLogIndex', mono: true },
+  ]);
 });

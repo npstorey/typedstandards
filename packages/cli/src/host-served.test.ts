@@ -128,6 +128,30 @@ test('a host-served commitment view with its package verifies offline: exit 0, o
   assert.deepEqual(r.json(), { ok: true, nodeId: NODE_ID, failures: [] });
 });
 
+test('the log\'s time in a view, with the log\'s signature over it, is a proved time; without the signature stderr says it is not used', async () => {
+  // verify-core's fixture: what the log signed about this record's entry.
+  const entry = JSON.parse(
+    readFileSync(new URL('../../verify-core/src/__fixtures__/rekor-signed-entry.json', import.meta.url), 'utf8'),
+  ) as { integratedTime: number; signedEntryTimestamp: string; logIndex: number };
+  const { rfc3161Timestamp: _token, ...view } = await hostServed();
+  const signature = view['signature'] as { kid: string; publicKey: string };
+  const registry = { keys: [{ kid: signature.kid, publicKey: signature.publicKey, status: 'deprecated', deprecatedAt: new Date(entry.integratedTime * 1000 + 1).toISOString() }] };
+  const timed = { ...view, rekorIntegratedTime: entry.integratedTime, rekorSignedEntryTimestamp: entry.signedEntryTimestamp, rekorLogIndex: entry.logIndex };
+
+  const proved = await verify({ 'view.json': { ...timed, trustRegistry: registry } }, ['--input', 'view.json', '--json']);
+  assert.equal(proved.code, EXIT.ok, proved.err);
+  assert.deepEqual((proved.json()['checks'] as Json)['rekorTime'], { status: 'proved', integratedTime: entry.integratedTime });
+  assert.match(proved.err, /and the record was signed before that/);
+
+  const { rekorSignedEntryTimestamp: _signature, ...unsigned } = timed;
+  const alone = await verify({ 'view.json': unsigned }, ['--input', 'view.json']);
+  assert.equal(alone.code, EXIT.ok, alone.err);
+  assert.match(alone.err, /the log's time in the file is not a proved time, so it is not used: field_missing rekorSignedEntryTimestamp/);
+  const refused = await verify({ 'view.json': { ...unsigned, trustRegistry: registry } }, ['--input', 'view.json']);
+  assert.equal(refused.code, EXIT.verificationFailed);
+  assert.match(refused.err, /#5 keyTrust: deprecated_invalid/);
+});
+
 test('--json shows checks #7 and #8 as verify-core reports them offline; the log\'s copy of the entry is reported not checked', async () => {
   const r = await verify({ 'view.json': await hostServed() }, ['--input', 'view.json', '--json']);
   assert.equal(r.code, EXIT.ok, r.err);

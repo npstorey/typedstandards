@@ -30,6 +30,7 @@ import {
   validateRegistry,
   verifyLifecycleChain,
   evaluateKeyTrust,
+  provedTimeOf,
   legacyEmbeddedKeyTrust,
   parseInclusionProof,
   isKeyDerivedIdentifier,
@@ -163,6 +164,12 @@ export interface Commitment {
   /** The Rekor entry's canonical leaf bytes (base64), carried so the browser can
    *  verify Merkle inclusion OFFLINE from the carried proof — no re-fetch (#119 P1). */
   rekorEntryBody?: string | null;
+  /** When the log accepted the entry (seconds), the log's signature over that time
+   *  (base64), and the entry's position in the whole log. The last is not the
+   *  `logIndex` inside `rekorInclusionProof`, the leaf's place in one tree. */
+  rekorIntegratedTime?: number | null;
+  rekorSignedEntryTimestamp?: string | null;
+  rekorLogIndex?: number | null;
   lifecycle?: CommitmentLifecycleState | null;
   /** Signed lifecycle attestation envelopes (#119 P3), carried so the browser
    *  resolves #10 to `source: 'attestation-chain'` offline — independently verifying
@@ -1023,11 +1030,11 @@ export function hasKeyDerivedSigner(pkg: Record<string, unknown> | null | undefi
  *  OFFLINE-FIRST (#119 Q15): when the bundle carries the Rekor inclusion proof + entry
  *  body — which verify #8 cryptographically with no network — we drop `rekorEntryId` so
  *  `verifyRecord` skips its redundant online hash-parity re-fetch (verify.ts:212).
- *  The carried Merkle inclusion is strictly stronger than the online parity, and the
- *  `integratedTime` that fetch would yield isn't available offline anyway, so #5 bounds
- *  on the carried, verified RFC 3161 genTime instead. This is what makes a self-contained
+ *  The carried Merkle inclusion is strictly stronger than the online parity, and #5
+ *  bounds on the times the bundle proves: the verified RFC 3161 genTime, and the log's
+ *  time when the bundle carries the log's signature over it. This is what makes a self-contained
  *  bundle verify with TRULY zero network. Online (hosted/URL) verification is unchanged —
- *  `rekorEntryId` is kept, so the online parity + its integratedTime still apply. */
+ *  `rekorEntryId` is kept, so the online parity and the log's signed time still apply. */
 export function buildVerifyInput(
   commitment: Commitment,
   pkg: Record<string, unknown> | null,
@@ -1043,6 +1050,9 @@ export function buildVerifyInput(
     rekorEntryId: dropOnlineRekor ? null : (commitment.rekorEntryId ?? null),
     rekorInclusionProof: commitment.rekorInclusionProof ?? null,
     rekorEntryBody: commitment.rekorEntryBody ?? null,
+    rekorIntegratedTime: commitment.rekorIntegratedTime ?? null,
+    rekorSignedEntryTimestamp: commitment.rekorSignedEntryTimestamp ?? null,
+    rekorLogIndex: commitment.rekorLogIndex ?? null,
     lifecycle: commitment.lifecycle ?? null,
     // When the content is unavailable, tell verify-core WHY so #1 reads N/A (private)
     // vs. unconfirmed (unfetchable) rather than a false "altered". The signal is the
@@ -1246,19 +1256,6 @@ export function keyTrustStalenessNote(
   return `Read from the registry snapshot carried in this bundle${asOfInline}. It was not checked against the publisher’s domain, and a key revoked after that date cannot be reflected offline.${recheck}`;
 }
 
-/** The earliest verified "signed before" time the #5 check is bounded by — the min
- *  of the Rekor integratedTime and a verified RFC 3161 genTime (#119 P2a). Mirrors
- *  the derivation inside verify-core's `verifyRecord`, so a re-check reproduces
- *  the original #5 verdict exactly. Both are seconds since epoch. */
-function signedBeforeTimeOf(result: VerifyResult): number | undefined {
-  let t = result.rekorIntegratedTime;
-  if (result.rfc3161?.verified && result.rfc3161.genTime !== undefined) {
-    const genTimeSec = Math.floor(result.rfc3161.genTime / 1000);
-    t = t === undefined ? genTimeSec : Math.min(t, genTimeSec);
-  }
-  return t;
-}
-
 export interface KeyTrustRecheck {
   status: KeyTrustStatus;
   verified: boolean;
@@ -1333,13 +1330,13 @@ export async function recheckKeyTrustLive(
   });
   const publicKey = commitment.signature?.publicKey;
   const kid = result.kid;
-  const signedBeforeTime = signedBeforeTimeOf(result);
+  const signedBefore = provedTimeOf(result);
   const live: KeyTrustResult = publicKey
     ? evaluateKeyTrust({
         package: input.package ?? null,
         publicKey,
         ...(kid ? { kid } : {}),
-        ...(signedBeforeTime !== undefined ? { signedBeforeTime } : {}),
+        ...(signedBefore !== undefined ? { signedBefore } : {}),
         registry: liveRegistry,
         registryProvenance: provenance,
       })
@@ -1819,6 +1816,11 @@ export function buildCheckRows(
       });
     }
     if (result.rekorCheck.reason) math.push({ label: 'Reason', value: result.rekorCheck.reason, mono: true });
+    if (result.rekorTime.status === 'proved' && result.rekorTime.integratedTime !== undefined) {
+      math.push({ label: 'Log time (signature verified)', value: new Date(result.rekorTime.integratedTime * 1000).toISOString() });
+    } else if (result.rekorTime.status === 'not_proved') {
+      math.push({ label: 'Log time not proved', value: [result.rekorTime.reason, ...(result.rekorTime.fields ?? [])].join(' '), mono: true });
+    }
     rows.push(checkRow('8', math.length ? math : [{ label: 'Status', value: 'checked' }]));
   }
 

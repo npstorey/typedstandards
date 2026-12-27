@@ -103,11 +103,21 @@ function entryStatusOf(entry: TrustRegistryKey): EntryStatus {
   return status === 'active' || status === 'deprecated' || status === 'revoked' ? status : 'unknown_status';
 }
 
-/** An entry's `deprecatedAt` in milliseconds, or null when it is not a date. */
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/i;
+
+/** An entry's `deprecatedAt` in milliseconds: an RFC 3339 date-time with a time of day
+ *  and an offset (spec §8.3.3). Null for anything else, and for a date or a time of day
+ *  that does not exist. */
 function deprecationTimeOf(entry: TrustRegistryKey): number | null {
   const value: unknown = entry.deprecatedAt;
-  const time = typeof value === 'string' ? Date.parse(value) : NaN;
-  return Number.isNaN(time) ? null : time;
+  const parts = typeof value === 'string' ? RFC3339_DATE_TIME.exec(value) : null;
+  if (!parts) return null;
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  // A Date rolls 30 February over into March, so the parts are read back.
+  const named = new Date(0);
+  named.setUTCFullYear(year, month - 1, day);
+  if (named.getUTCMonth() !== month - 1 || named.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return null;
+  return Date.parse((value as string).toUpperCase());
 }
 
 /** Negative when `a` is the more restrictive: by status, then, among `deprecated`
@@ -140,9 +150,9 @@ export function decidingEntries(
  * What the key document says of a `(kid, publicKey)` pair, or, when the envelope has no
  * `kid`, of the key alone (spec §8.3.3):
  *   - `active` → trusted.
- *   - `deprecated` → trusted only when `packageIntegratedTime` precedes
+ *   - `deprecated` → trusted only when a proved time (`provedTimeOf`) is earlier than
  *     `deprecatedAt` (preventive rotation — pre-deprecation signatures remain
- *     valid, signatures after the rotation point do not).
+ *     valid, signatures after the rotation point do not). An equal time is not earlier.
  *   - `revoked` → never trusted (compromise — any signature during the exposure
  *     window is treated as suspect).
  *   - a status the specification does not define → never trusted.
@@ -155,9 +165,19 @@ export function decidingEntries(
 export function verifyKeyTrust(
   publicKey: string,
   kid: string | undefined,
-  /** Rekor `integratedTime`, seconds since epoch. `undefined` when the package
-   *  has no Rekor entry or when Rekor verification failed. */
-  packageIntegratedTime: number | undefined,
+  /** The package's proved time (spec §8.3.3), in seconds since epoch. `undefined`
+   *  when it has none. A time the signer wrote is not one. */
+  provedTime: number | undefined,
+  registry: TrustRegistry | undefined,
+): KeyTrustResult {
+  return keyTrustAt(publicKey, kid, provedTime === undefined ? undefined : provedTime * 1000, registry);
+}
+
+/** `verifyKeyTrust`, with the proved time in milliseconds. */
+export function keyTrustAt(
+  publicKey: string,
+  kid: string | undefined,
+  signedBefore: number | undefined,
   registry: TrustRegistry | undefined,
 ): KeyTrustResult {
   const named = kid !== undefined ? { kid } : {};
@@ -176,10 +196,10 @@ export function verifyKeyTrust(
       // Without a deprecation date the time-bounded rule cannot be evaluated, so fail
       // closed.
       if (!match.deprecatedAt) return { status: 'deprecated_invalid', verified: false, kid: match.kid };
-      // Without a proven time the package cannot be shown to have been signed before
+      // Without a proved time the package cannot be shown to have been signed before
       // the deprecation either — fail closed.
       const deprecatedAt = deprecationTimeOf(match);
-      const before = deprecatedAt !== null && packageIntegratedTime !== undefined && packageIntegratedTime * 1000 < deprecatedAt;
+      const before = deprecatedAt !== null && signedBefore !== undefined && signedBefore < deprecatedAt;
       return { status: before ? 'deprecated_valid' : 'deprecated_invalid', verified: before, ...found, deprecatedAt: match.deprecatedAt };
     }
     case 'active':

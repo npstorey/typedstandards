@@ -34,6 +34,7 @@ import { evaluateSignature, type SignatureFailReason } from './signature.ts';
 import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
 import { type CarriedInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
 import { readRekorInclusion, rekorCheckOf, type RekorCheck } from './rekor-binding.ts';
+import { provedTimeOf, readRekorTime, rekorTimeOf, type CarriedRekorTime, type RekorTimeCheck } from './rekor-time.ts';
 import { verifyRfc3161Timestamp, type Rfc3161VerifyResult } from './rfc3161.ts';
 import type { KeyTrustResult, TrustRegistry, TrustRegistryProvenance } from './trust-registry.ts';
 import { evaluateKeyTrust } from './key-trust.ts';
@@ -121,7 +122,7 @@ export interface CommitmentLifecycleState {
  * Everything `verifyRecord` needs, aligned to the WS1 commitment sidecar +
  * the package JSON the sidecar's `packageUrl` resolves to.
  */
-export interface VerifyInput {
+export interface VerifyInput extends CarriedRekorTime {
   /** The canonical package JSON (the signed envelope). Null when the content is
    *  unavailable — its bytes were not fetched, so envelope integrity (#1) cannot be
    *  recomputed and the package-derived checks report null. `contentUnavailableReason`
@@ -204,7 +205,11 @@ export interface VerifyResult {
   hasSigning: boolean;
   rekorVerified: boolean | null;
   rekorDetails: { logIndex?: number; logEntryUrl?: string } | null;
+  /** The log's time in seconds, present only when it is a proved time (`rekorTime`). */
   rekorIntegratedTime?: number;
+  /** Whether the log's time is a proved time, and why not (specification §8.3.3). It
+   *  bounds a `deprecated` key (check #5) and rejects nothing by itself. */
+  rekorTime: RekorTimeCheck;
   /** Cryptographic Merkle-inclusion verdict (#119): null when no proof was
    *  available, else the graded result (`inclusionVerified` / `checkpointVerified`),
    *  both false when the log entry does not record `packageHash`.
@@ -288,8 +293,8 @@ function oneFetchPerUrl(fetcher: FetchLike | undefined): FetchLike {
 
 /**
  * Run the §9.2 check suite. The step order mirrors the server route exactly
- * (notably: Rekor before key-trust, because a deprecated-key trust decision is
- * time-bounded by the Rekor `integratedTime`).
+ * (notably: Rekor and the timestamp before key-trust, because a deprecated-key trust
+ * decision is bounded by the record's proved time).
  *
  * Named `verifyEvidence` before the 2026-08-19 vocabulary settlement; that
  * name remains exported as a deprecated alias of this exact function.
@@ -345,14 +350,13 @@ export async function verifyRecord(
   }
   const hasSigning = !!input.signature || !!input.signatureMalformed;
 
-  // Step 3 — Rekor (check #8). Hash-parity (online) yields integratedTime for #5;
+  // Step 3 — Rekor (check #8). Hash-parity (online) and the entry's own time;
   // Merkle inclusion (#119) is verified cryptographically. The carried proof + body
   // verify inclusion OFFLINE (no fetch); otherwise the online fetch's entry carries
   // the proof. Carried-offline takes precedence — it is the zero-dependency property.
   // Either way the entry must record this record's hash (`rekor-binding.ts`).
   let rekorVerified: boolean | null = null;
   let rekorDetails: { logIndex?: number; logEntryUrl?: string } | null = null;
-  let rekorIntegratedTime: number | undefined;
   let rekorInclusion: RekorInclusionResult | null = null;
   let rekorResult: RekorVerifyResult | null = null;
   if (input.rekorEntryId && packageHash) {
@@ -362,9 +366,6 @@ export async function verifyRecord(
       { fetch: deps.fetch },
     );
     rekorVerified = rekorResult.verified;
-    // The time of a transparency-log entry bounds the signing time (check #5) only when
-    // the entry records this package's hash.
-    if (rekorResult.verified) rekorIntegratedTime = rekorResult.integratedTime;
     if (rekorResult.logIndex !== undefined) {
       rekorDetails = {
         logIndex: rekorResult.logIndex,
@@ -380,6 +381,12 @@ export async function verifyRecord(
     carriedInclusion,
     rekorResult,
   );
+  // The log's time is a proved time only for an entry check #8 confirms, and only when
+  // the log's signature over it verifies (specification §8.3.3).
+  const rekorTime = rekorTimeOf(rekorCheck.status === 'included' || rekorCheck.status === 'matched', [
+    readRekorTime(input.rekorEntryBody, input, packageHash),
+    ...(rekorResult?.time ? [rekorResult.time] : []),
+  ]);
 
   // Step 3c — RFC 3161 timestamp (check #7, deep). Presence is `hasTimestamp`; when a
   // token + package hash are present, cryptographically verify the TSA signature over
@@ -403,18 +410,10 @@ export async function verifyRecord(
     }
   }
 
-  // Step 4 — key trust against the registry (check #5). A VERIFIED RFC 3161 genTime
-  // is a cryptographically attested upper bound on when the package was signed — a
-  // second time source alongside Rekor's `integratedTime` (#119 P2a). Use the
-  // EARLIEST attested time: the signature predates any timestamp over its hash, so
-  // the smallest attested time is the strongest proof a deprecated-key signature was
-  // made before deprecation. Both are in SECONDS for `verifyKeyTrust` (genTime is ms).
-  let signedBeforeTime = rekorIntegratedTime;
-  if (rfc3161?.verified && rfc3161.genTime !== undefined) {
-    const genTimeSec = Math.floor(rfc3161.genTime / 1000);
-    signedBeforeTime =
-      signedBeforeTime === undefined ? genTimeSec : Math.min(signedBeforeTime, genTimeSec);
-  }
+  // Step 4 — key trust against the registry (check #5). A `deprecated` key is trusted
+  // only for a package with a proved time earlier than `deprecatedAt`; of a verified
+  // timestamp's time and the log's, the earlier counts.
+  const signedBefore = provedTimeOf({ rekorTime, rfc3161 });
   // `evaluateKeyTrust` also applies the self-certifying signer's rule (hub ADR-0030
   // §3-§4, rule 3 as amended at G2; spec v0.1.9 §9.4).
   const keyTrust: KeyTrustResult | null = sigPublicKey
@@ -422,7 +421,7 @@ export async function verifyRecord(
         package: pkg,
         publicKey: sigPublicKey,
         ...(sigKid !== undefined ? { kid: sigKid } : {}),
-        ...(signedBeforeTime !== undefined ? { signedBeforeTime } : {}),
+        ...(signedBefore !== undefined ? { signedBefore } : {}),
         ...(deps.registry ? { registry: deps.registry } : {}),
         ...(deps.registryProvenance ? { registryProvenance: deps.registryProvenance } : {}),
       })
@@ -478,7 +477,8 @@ export async function verifyRecord(
     hasSigning,
     rekorVerified,
     rekorDetails,
-    ...(rekorIntegratedTime !== undefined ? { rekorIntegratedTime } : {}),
+    ...(rekorTime.integratedTime !== undefined ? { rekorIntegratedTime: rekorTime.integratedTime } : {}),
+    rekorTime,
     rekorInclusion,
     rekorCheck,
     hasRekor: !!input.rekorEntryId,

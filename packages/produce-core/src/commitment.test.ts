@@ -92,6 +92,19 @@ test('buildCommitmentView: full input emits the §8.8.1 shape in reference order
   assert.equal(view.trustRegistryUrl, TRUST_REGISTRY_URL);
 });
 
+test('buildCommitmentView: the log\'s time, its signature and the log-wide index follow the entry body; zero is kept', () => {
+  const times = { rekorIntegratedTime: 1767355200, rekorSignedEntryTimestamp: 'c2lnbmVk', rekorLogIndex: 0 };
+  const view = buildCommitmentView(fullInput(times)) as unknown as Record<string, unknown>;
+  const keys = Object.keys(view);
+  const at = keys.indexOf('rekorEntryBody');
+  assert.deepEqual(keys.slice(at + 1, at + 4), Object.keys(times));
+  assert.deepEqual(Object.fromEntries(Object.keys(times).map((k) => [k, view[k]])), times);
+
+  // `parseRekorResponse` gives null for what the log did not send; a view omits it.
+  const without = buildCommitmentView(fullInput({ rekorIntegratedTime: null, rekorSignedEntryTimestamp: null, rekorLogIndex: null }));
+  assert.deepEqual(Object.keys(without), Object.keys(buildCommitmentView(fullInput())));
+});
+
 // The 2026-08-19 vocabulary settlement (spec §8.8.1, Appendix J): the wire key
 // is `frozen-in-signed-artifacts`, so already-published views keep
 // `evidenceProtocolVersion` forever and verifiers MUST accept both keys — but

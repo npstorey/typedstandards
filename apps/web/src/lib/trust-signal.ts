@@ -307,8 +307,9 @@ export const KEY_TRUST_SIGNALS: Record<KeyTrustStatus, TrustSignalDescriptor> = 
   },
   deprecated_invalid: {
     tier: 'alarm',
-    label: 'Signed after the key was rotated out',
-    detail: 'This package was signed after its key was deprecated — it is not trusted.',
+    label: 'Not shown to be signed before the key was rotated out',
+    detail:
+      'The signing key was deprecated, and no verified timestamp or log time shows that this package was signed before that — it is not trusted.',
   },
   revoked: {
     tier: 'alarm',

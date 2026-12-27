@@ -1,9 +1,8 @@
 // `verify` follows checks #14 and #15 (spec §9.2, §8.3.3). A trust registry carried in
 // the file is read only to refuse a record: a key it does not list, a key it lists as
-// revoked or with a status §8.3.3 does not define, a key it lists as deprecated before the
-// record's own signed creation time, or an identity other than the one the record claims. It never vouches for a key, and stderr says so. Where the
-// specification does not settle a case, the reading is the one a view without a registry
-// gets. A capture method outside its profile's vocabulary is refused.
+// revoked or with a status §8.3.3 does not define, a key it lists as deprecated when no
+// proved time is earlier than the deprecation, or an identity other than the one the
+// record claims. It never vouches for a key, and stderr says so. A capture method outside its profile's vocabulary is refused.
 //
 // Every record is signed in the test under the public RFC 8032 test seed and the
 // harness's fixed clock (2026-09-26T12:00:00.000Z), so each run signs the same bytes.
@@ -117,17 +116,16 @@ for (const signer of ['did:key', 'registry'] as const) {
     await assertUnchanged(record, { keys: [entry(record)] }, /lists the signing key as active\. A registry carried in the file cannot vouch for a key, so this adds nothing/);
   });
 
-  test(`${signer} signer: a key deprecated before the record's own creation time is refused; one deprecated later is not`, async () => {
+  test(`${signer} signer: a deprecated key is refused without a proved time, whatever creation time the record gives`, async () => {
     const record = await signed(signer);
     assert.equal(record.package.metadata['createdAt'], CREATED_AT);
-    const before = await verifyWith(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt: '2026-09-26T11:59:59.999Z' })] });
-    assert.equal(before.code, EXIT.verificationFailed, before.err);
-    assert.deepEqual(before.failures, ['#5 deprecated_invalid']);
-    assert.match(before.err, /deprecated since 2026-09-26T11:59:59\.999Z, and the record says it was created after that, at 2026-09-26T12:00:00\.000Z, so the record is refused/);
-
-    // Created before the deprecation, or at that instant, with no proof of the signing time: not settled.
-    for (const deprecatedAt of [CREATED_AT, '2026-10-01T00:00:00.000Z']) {
-      await assertUnchanged(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, /lists the signing key as deprecated.*the record is not refused, and the key is not vouched for/);
+    for (const deprecatedAt of ['2026-09-26T11:59:59.999Z', CREATED_AT, '2026-10-01T00:00:00.000Z']) {
+      await assertRefused(
+        record,
+        { keys: [entry(record, { status: 'deprecated', deprecatedAt })] },
+        '#5 deprecated_invalid',
+        new RegExp(`deprecated since ${deprecatedAt}, and no proved time shows that the record was signed before that, so the record is refused`),
+      );
     }
   });
 
@@ -150,10 +148,10 @@ for (const signer of ['did:key', 'registry'] as const) {
     await assertRefused(record, { keys: [none] }, '#5 unknown_status', /gives the signing key no status, .* so the record is refused/);
   });
 
-  test(`${signer} signer: a deprecation date that is missing or is not a UTC-anchored time settles nothing`, async () => {
+  test(`${signer} signer: a deprecation date that is missing or is not an RFC 3339 date-time refuses`, async () => {
     const record = await signed(signer);
-    for (const deprecatedAt of [null, 'last week', 5, '2026-09-25T08:00:00']) {
-      await assertUnchanged(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, /the record is not refused, and the key is not vouched for/);
+    for (const deprecatedAt of [null, 'last week', 5, '2026-09-25T08:00:00', '2026-10-01']) {
+      await assertRefused(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, '#5 deprecated_invalid', /so the record is refused/);
     }
   });
 
@@ -198,11 +196,13 @@ test('check #14 compares the identity in the entry for the signing key, wherever
   await assertUnlisted('did:key', derived, { keys: [entry(derived, other)] });
 });
 
-test('a verified timestamp from before the deprecation: the key is not refused, whatever creation time the record gives', async () => {
+test('a proved time from before the deprecation: the key is not refused, whatever creation time the record gives', async () => {
   const record = await signed('registry');
   const registry = { keys: [entry(record, { status: 'deprecated', deprecatedAt: '2026-09-26T11:00:00.000Z' })] };
-  const at = (time: string) => readCarriedRegistry(registry, { package: record.package, signature: record.signature, timestampedAt: Date.parse(time) });
+  const at = (time: string) => readCarriedRegistry(registry, { package: record.package, signature: record.signature, signedBefore: Date.parse(time) });
   assert.equal(at('2026-09-26T10:00:00.000Z').keyTrust, undefined);
+  assert.match(at('2026-09-26T10:00:00.000Z').notes.join(' '), /deprecated since 2026-09-26T11:00:00\.000Z, and the record was signed before that\. A registry carried in the file cannot vouch/);
+  assert.equal(at('2026-09-26T11:00:00.000Z').keyTrust?.status, 'deprecated_invalid');
   assert.equal(at('2026-09-26T11:30:00.000Z').keyTrust?.status, 'deprecated_invalid');
 });
 

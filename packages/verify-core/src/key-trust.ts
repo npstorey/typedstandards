@@ -5,7 +5,7 @@
 
 import {
   legacyEmbeddedKeyTrust,
-  verifyKeyTrust,
+  keyTrustAt,
   type KeyTrustResult,
   type TrustRegistry,
   type TrustRegistryProvenance,
@@ -19,8 +19,8 @@ export interface KeyTrustInput {
   publicKey: string;
   /** The envelope's `kid`, when it has one. */
   kid?: string;
-  /** The earliest proven time the package was already signed, in seconds since epoch. */
-  signedBeforeTime?: number;
+  /** The package's proved time (`provedTimeOf`), in milliseconds since epoch. */
+  signedBefore?: number;
   /** The key document, when the verifier holds one. */
   registry?: TrustRegistry;
   /** Where the document came from. Read only for a key-derived signer. */
@@ -44,19 +44,19 @@ const isV01 = (pkg: Record<string, unknown>): boolean => {
  *     no `kid` is not looked up.
  */
 export function evaluateKeyTrust(input: KeyTrustInput): KeyTrustResult {
-  const { package: pkg, publicKey, signedBeforeTime, registry, registryProvenance } = input;
+  const { package: pkg, publicKey, signedBefore, registry, registryProvenance } = input;
   const kid = input.kid || undefined;
   const signer = pkg ? pkg['signer'] : undefined;
   const keyDerived = compareKeyDerivedIdentifier(signer, publicKey);
 
   if (keyDerived) {
-    const base = kid !== undefined ? verifyKeyTrust(publicKey, kid, signedBeforeTime, registry) : legacyEmbeddedKeyTrust();
+    const base = kid !== undefined ? keyTrustAt(publicKey, kid, signedBefore, registry) : legacyEmbeddedKeyTrust();
     return keyDerived.match
       ? applySelfCertifiedKeyTrust(base, (signer as { bindingTier?: unknown }).bindingTier, registryProvenance)
       : applyKeyDerivedRegistryRule(base, registryProvenance);
   }
 
-  const trust = verifyKeyTrust(publicKey, kid, signedBeforeTime, registry);
+  const trust = keyTrustAt(publicKey, kid, signedBefore, registry);
   const notListed = trust.status === 'unknown_key' || trust.status === 'registry_unavailable';
   return kid === undefined && notListed && !(pkg && isV01(pkg)) ? legacyEmbeddedKeyTrust() : trust;
 }

@@ -25,7 +25,7 @@ const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, 
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** The members of `checks` that `--json` has gained since the golden was written. */
-const ADDED_CHECKS = ['rekorCheck'];
+const ADDED_CHECKS = ['rekorCheck', 'rekorTime'];
 
 /** `--json` output without ADDED_CHECKS, printed as the command prints it. */
 function withoutAdded(stdout: string): string {

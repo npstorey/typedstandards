@@ -38,6 +38,8 @@ export interface RekorProposalBody {
 /** The response fields worth persisting as the package's log proof. */
 export interface RekorResult {
   entryId: string;
+  /** The entry's position in the whole log (`rekorLogIndex` in a view). It is not the
+   *  `logIndex` inside `inclusionProof`, which is the leaf's place in one tree. */
   logIndex: number;
   /** The entry's inclusion proof, JSON-stringified (`{}` when the log's
    *  response carried none). */
@@ -46,6 +48,12 @@ export interface RekorResult {
    *  verifier can recompute the RFC 6962 leaf and verify Merkle inclusion
    *  OFFLINE. Null when the response carried none. */
   entryBody: string | null;
+  /** When the log accepted the entry, in seconds since epoch (`rekorIntegratedTime` in a
+   *  view). Null when the response carried none. */
+  integratedTime: number | null;
+  /** The log's signature over the entry, its time, the log's id and `logIndex`, base64
+   *  (`rekorSignedEntryTimestamp` in a view). Null when the response carried none. */
+  signedEntryTimestamp: string | null;
 }
 
 /**
@@ -78,7 +86,8 @@ export function buildRekorProposal(
 
 /**
  * Parse a Rekor log-entry creation response
- * (`{ [entryId]: { body, logIndex, verification: { inclusionProof }, … } }`)
+ * (`{ [entryId]: { body, logIndex, integratedTime, verification: { inclusionProof,
+ * signedEntryTimestamp }, … } }`)
  * into the persistable proof fields. Throws on a response that does not carry
  * a usable entry — the caller decides how a failed submission degrades.
  */
@@ -96,9 +105,11 @@ export function parseRekorResponse(json: unknown): RekorResult {
   }
   const entry = entryValue as {
     logIndex?: unknown;
-    verification?: { inclusionProof?: unknown };
+    integratedTime?: unknown;
+    verification?: { inclusionProof?: unknown; signedEntryTimestamp?: unknown };
     body?: unknown;
   };
+  const signedEntryTimestamp = entry.verification?.signedEntryTimestamp;
   if (typeof entry.logIndex !== 'number') {
     throw new Error('Rekor entry is missing a numeric logIndex');
   }
@@ -109,5 +120,7 @@ export function parseRekorResponse(json: unknown): RekorResult {
     inclusionProof: JSON.stringify(entry.verification?.inclusionProof || {}),
     // The base64 `body` the log canonicalized — the RFC 6962 leaf input.
     entryBody: typeof entry.body === 'string' ? entry.body : null,
+    integratedTime: typeof entry.integratedTime === 'number' ? entry.integratedTime : null,
+    signedEntryTimestamp: typeof signedEntryTimestamp === 'string' ? signedEntryTimestamp : null,
   };
 }

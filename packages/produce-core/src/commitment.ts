@@ -123,6 +123,14 @@ export interface CommitmentViewInput {
   rekorEntryId?: string;
   rekorInclusionProof?: string;
   rekorEntryBody?: string;
+  /** The log's time for the entry, in seconds; its signature over that time (base64);
+   *  and the entry's position in the whole log, an integer, zero or more: `RekorResult`'s
+   *  `integratedTime`, `signedEntryTimestamp` and `logIndex`. A verifier needs all three
+   *  to use the time (spec §8.3.3). `rekorLogIndex` is not the `logIndex` inside
+   *  `rekorInclusionProof`, which is the leaf's place in one tree. */
+  rekorIntegratedTime?: number | null;
+  rekorSignedEntryTimestamp?: string | null;
+  rekorLogIndex?: number | null;
   /** Informational lifecycle summary; omit when the package has no lifecycle
    *  history. */
   lifecycle?: CommitmentLifecycle | null;
@@ -251,6 +259,10 @@ export function buildCommitmentView(
       ? { rekorInclusionProof: input.rekorInclusionProof }
       : {}),
     ...(input.rekorEntryBody ? { rekorEntryBody: input.rekorEntryBody } : {}),
+    // Zero is a value of either number; only an absent one is omitted.
+    ...(typeof input.rekorIntegratedTime === 'number' ? { rekorIntegratedTime: input.rekorIntegratedTime } : {}),
+    ...(input.rekorSignedEntryTimestamp ? { rekorSignedEntryTimestamp: input.rekorSignedEntryTimestamp } : {}),
+    ...(typeof input.rekorLogIndex === 'number' ? { rekorLogIndex: input.rekorLogIndex } : {}),
     ...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),
     ...(input.lifecycleAttestations?.length
       ? { lifecycleAttestations: input.lifecycleAttestations }

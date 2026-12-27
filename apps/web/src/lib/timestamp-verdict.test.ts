@@ -413,6 +413,7 @@ function failedWith(reason: string | undefined, over: Partial<VerifyResult> = {}
     rekorDetails: null,
     rekorInclusion: null,
     rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp: true,
     rfc3161: { verified: false, chainVerified: false, ...(reason ? { reason } : {}) },
