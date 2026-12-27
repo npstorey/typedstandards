@@ -24,7 +24,6 @@ import {
   checkAttestationNode,
   isBlobRef,
   isKeyDerivedIdentifier,
-  parseInclusionProof,
   sha256Hex,
   verifyLifecycleChain,
   verifyRecord,
@@ -32,7 +31,7 @@ import {
   type BlobRefField,
   type CaptureMethodVocabCheck,
   type LifecycleResolution,
-  type RekorInclusionProof,
+  type CarriedInclusionProof,
   type VerifyResult,
   type VerifySignatureEnvelope,
 } from '@typedstandards/verify-core';
@@ -63,7 +62,7 @@ export interface Verdict {
 /** A commitment view's proofs, as verify-core takes them (checks #7 and #8). */
 export interface CarriedProofsInput {
   rfc3161Timestamp?: string;
-  rekorInclusionProof?: RekorInclusionProof | null;
+  rekorInclusionProof?: CarriedInclusionProof;
   rekorEntryBody?: string;
 }
 
@@ -122,7 +121,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     record.carried,
     record.packageHash,
     { signerIdentifier: signerId, publicKey: record.signature.publicKey },
-    { rekorEntryCarried: record.rekorEntryId !== undefined },
+    { rekorEntryCarried: !!record.rekorEntryId },
   );
   const failures = readings.filter((r) => r.tier === 'alarm');
   return {
@@ -133,7 +132,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     checks,
     lifecycle: checks.lifecycle,
     refused: offline.refused,
-    notChecked: record.rekorEntryId !== undefined ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
+    notChecked: record.rekorEntryId ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
     notes,
   };
 }
@@ -259,10 +258,11 @@ function viewProofs(value: JsonObject): { proofs: CarriedProofsInput; rekorEntry
   const proofs: CarriedProofsInput = {};
   const rfc3161Timestamp = optionalString(value, 'rfc3161Timestamp');
   if (rfc3161Timestamp !== undefined) proofs.rfc3161Timestamp = rfc3161Timestamp;
-  // The proof is carried as JSON text; verify-core's one guard parses it, and an
-  // unusable one is null, so inclusion reads not verified.
-  const proofText = optionalString(value, 'rekorInclusionProof');
-  if (proofText !== undefined) proofs.rekorInclusionProof = parseInclusionProof(proofText);
+  // The proof is carried as JSON text or as that JSON object; verify-core reads
+  // either, and tells an incomplete one from one that does not hold.
+  const proof = value['rekorInclusionProof'];
+  if (typeof proof === 'string' || isObject(proof)) proofs.rekorInclusionProof = proof;
+  else if (proof !== undefined) throw usageError('--input: rekorInclusionProof must be a string or a JSON object');
   const rekorEntryBody = optionalString(value, 'rekorEntryBody');
   if (rekorEntryBody !== undefined) proofs.rekorEntryBody = rekorEntryBody;
   const rekorEntryId = optionalString(value, 'rekorEntryId');

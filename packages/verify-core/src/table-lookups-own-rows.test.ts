@@ -109,7 +109,7 @@ test('check 10: the real attestation types read their rows as before', () => {
 
 /** A log response holding one entry, under an id the caller does not ask for. */
 function rekorResponse(packageHash: string): FetchLike {
-  const body = btoa(JSON.stringify({ spec: { data: { hash: { algorithm: 'sha512', value: rekorHashForPackage(packageHash) } } } }));
+  const body = btoa(JSON.stringify({ kind: 'hashedrekord', apiVersion: '0.0.1', spec: { data: { hash: { algorithm: 'sha512', value: rekorHashForPackage(packageHash) } } } }));
   const json = { 'c0ffee0000000000aa': { body, logIndex: 7, integratedTime: 1700000000 } };
   return async () => ({
     ok: true,

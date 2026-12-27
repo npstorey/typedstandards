@@ -32,8 +32,8 @@
 import { recomputePackageHash } from './checks.ts';
 import { evaluateSignature, type SignatureFailReason } from './signature.ts';
 import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
-import { type RekorInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
-import { verifyRekorInclusionForRecord } from './rekor-binding.ts';
+import { type CarriedInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
+import { readRekorInclusion, rekorCheckOf, type RekorCheck } from './rekor-binding.ts';
 import { verifyRfc3161Timestamp, type Rfc3161VerifyResult } from './rfc3161.ts';
 import {
   verifyKeyTrust,
@@ -154,8 +154,10 @@ export interface VerifyInput {
   rekorEntryId?: string | null;
   /** Carried Rekor inclusion proof (#8 deep, civic-ai-tools-website#119). When
    *  supplied with `rekorEntryBody`, Merkle inclusion is verified OFFLINE against
-   *  the pinned log key — no fetch, no civicaitools.org dependency. */
-  rekorInclusionProof?: RekorInclusionProof | null;
+   *  the pinned log key — no fetch, no civicaitools.org dependency. Pass the value as
+   *  the view carries it, JSON text or an object: `rekorCheck` tells an incomplete
+   *  proof from one that does not hold. */
+  rekorInclusionProof?: CarriedInclusionProof | null;
   /** The Rekor entry's canonical leaf bytes (its base64 `body`), carried so the
    *  inclusion proof can be folded offline (D2). */
   rekorEntryBody?: string | null;
@@ -218,6 +220,9 @@ export interface VerifyResult {
    *  both false when the log entry does not record `packageHash`.
    *  Additive to `rekorVerified` (hash-parity). */
   rekorInclusion: RekorInclusionResult | null;
+  /** Check #8's one status, over the carried proof and the log's answer, with the
+   *  reason for `failed` and `unconfirmed`. `failed` rejects the node. */
+  rekorCheck: RekorCheck;
   hasRekor: boolean;
   hasTimestamp: boolean;
   /** Cryptographic RFC 3161 TSA verdict (#119 P2a): null when no token was present,
@@ -359,8 +364,9 @@ export async function verifyRecord(
   let rekorDetails: { logIndex?: number; logEntryUrl?: string } | null = null;
   let rekorIntegratedTime: number | undefined;
   let rekorInclusion: RekorInclusionResult | null = null;
+  let rekorResult: RekorVerifyResult | null = null;
   if (input.rekorEntryId && packageHash) {
-    const rekorResult: RekorVerifyResult = await verifyRekorEntry(
+    rekorResult = await verifyRekorEntry(
       input.rekorEntryId,
       packageHash,
       { fetch: deps.fetch },
@@ -377,13 +383,13 @@ export async function verifyRecord(
     }
     if (rekorResult.inclusion) rekorInclusion = rekorResult.inclusion;
   }
-  if (input.rekorInclusionProof && input.rekorEntryBody) {
-    rekorInclusion = verifyRekorInclusionForRecord(
-      input.rekorEntryBody,
-      input.rekorInclusionProof,
-      packageHash,
-    );
-  }
+  const carriedInclusion = readRekorInclusion(input.rekorEntryBody, input.rekorInclusionProof, packageHash);
+  if (carriedInclusion) rekorInclusion = carriedInclusion;
+  const rekorCheck = rekorCheckOf(
+    !!(input.rekorEntryId || input.rekorInclusionProof || input.rekorEntryBody),
+    carriedInclusion,
+    rekorResult,
+  );
 
   // Step 3c — RFC 3161 timestamp (check #7, deep). Presence is `hasTimestamp`; when a
   // token + package hash are present, cryptographically verify the TSA signature over
@@ -500,6 +506,7 @@ export async function verifyRecord(
     rekorDetails,
     ...(rekorIntegratedTime !== undefined ? { rekorIntegratedTime } : {}),
     rekorInclusion,
+    rekorCheck,
     hasRekor: !!input.rekorEntryId,
     hasTimestamp: !!input.rfc3161Timestamp,
     rfc3161,

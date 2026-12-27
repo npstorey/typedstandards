@@ -53,7 +53,7 @@ function registryWith(deprecatedAt: string): TrustRegistry {
 /** Serves one log entry that records `packageHash`, with the given time. */
 function logServing(packageHash: string, integratedTime: number): FetchLike {
   const body = Buffer.from(
-    JSON.stringify({ spec: { data: { hash: { algorithm: 'sha512', value: rekorHashForPackage(packageHash) } } } }),
+    JSON.stringify({ kind: 'hashedrekord', apiVersion: '0.0.1', spec: { data: { hash: { algorithm: 'sha512', value: rekorHashForPackage(packageHash) } } } }),
   ).toString('base64');
   const response = { [ENTRY_ID]: { body, logIndex: LOG_INDEX, integratedTime } };
   return async (url) => {

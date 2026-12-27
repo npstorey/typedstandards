@@ -76,6 +76,7 @@ function mkResult(over: Partial<VerifyResult> = {}): VerifyResult {
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
     hasRekor: true,
     hasTimestamp: true,
     // verify-core sets `rfc3161` whenever a token is present; a verified one is green.
@@ -2164,7 +2165,7 @@ const ATTENTION_CASES: { status: string; check: string; over: Partial<VerifyResu
   { status: '#5 unknown_key', check: '5', over: { keyTrust: { status: 'unknown_key', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 registry_unavailable', check: '5', over: { keyTrust: { status: 'registry_unavailable', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 KEY_TRUST_SUPPLIED_REGISTRY', check: '5', over: {}, meta: SUPPLIED_META },
-  { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false } },
+  { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false, rekorCheck: { status: 'unconfirmed', reason: 'log_unavailable' } } },
   { status: '#12 unknown_type', check: '12', over: { typeResolution: { status: 'unknown_type', type: 'x/y/v1' } as VerifyResult['typeResolution'] } },
   { status: '#15 captureMethod_unknown', check: '15', over: { captureMethodVocab: { status: 'captureMethod_unknown', profileType: 'x' } as VerifyResult['captureMethodVocab'] } },
   { status: '#16 contentProfile_unknown', check: '16', over: { contentProfile: { status: 'contentProfile_unknown' } as VerifyResult['contentProfile'] } },

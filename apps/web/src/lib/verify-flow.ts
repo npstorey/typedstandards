@@ -35,6 +35,7 @@ import {
   isKeyDerivedIdentifier,
   parseStrictJson,
   RepeatedMemberNameError,
+  type CarriedInclusionProof,
   type VerifyInput,
   type VerifyResult,
   type VerifySignatureEnvelope,
@@ -158,7 +159,7 @@ export interface Commitment {
   } | null;
   rfc3161Timestamp?: string | null;
   rekorEntryId?: string | null;
-  rekorInclusionProof?: string | null;
+  rekorInclusionProof?: CarriedInclusionProof | null;
   /** The Rekor entry's canonical leaf bytes (base64), carried so the browser can
    *  verify Merkle inclusion OFFLINE from the carried proof — no re-fetch (#119 P1). */
   rekorEntryBody?: string | null;
@@ -1014,8 +1015,9 @@ export function hasKeyDerivedSigner(pkg: Record<string, unknown> | null | undefi
 }
 
 /** Map the resolved commitment + package to the verify-core input. The carried Rekor
- *  inclusion proof is parsed with verify-core's shared `parseInclusionProof` — the one
- *  guard the server route, this flow, and the backfill all share (#119 P4).
+ *  inclusion proof is passed as carried: verify-core tells an incomplete one from one
+ *  that does not hold. verify-core's shared `parseInclusionProof` (#119 P4) says here
+ *  only whether a usable proof is carried.
  *
  *  `opts.offline` (set for a fully self-contained bundle) makes verification
  *  OFFLINE-FIRST (#119 Q15): when the bundle carries the Rekor inclusion proof + entry
@@ -1031,8 +1033,7 @@ export function buildVerifyInput(
   pkg: Record<string, unknown> | null,
   opts: { offline?: boolean } = {},
 ): VerifyInput {
-  const rekorInclusionProof = parseInclusionProof(commitment.rekorInclusionProof);
-  const carriedInclusion = !!(rekorInclusionProof && commitment.rekorEntryBody);
+  const carriedInclusion = !!(parseInclusionProof(commitment.rekorInclusionProof) && commitment.rekorEntryBody);
   const dropOnlineRekor = !!opts.offline && carriedInclusion;
   return {
     package: pkg,
@@ -1040,7 +1041,7 @@ export function buildVerifyInput(
     signature: commitment.signature ?? null,
     rfc3161Timestamp: commitment.rfc3161Timestamp ?? null,
     rekorEntryId: dropOnlineRekor ? null : (commitment.rekorEntryId ?? null),
-    rekorInclusionProof,
+    rekorInclusionProof: commitment.rekorInclusionProof ?? null,
     rekorEntryBody: commitment.rekorEntryBody ?? null,
     lifecycle: commitment.lifecycle ?? null,
     // When the content is unavailable, tell verify-core WHY so #1 reads N/A (private)
@@ -1495,8 +1496,8 @@ export function checkSignalsOf(
   // #7: a caveat-class reason reads attention, every other token that did not verify
   // alarm (#104); `rollupVerdict` reads the same class for the headline (#94).
   add('7', 'Timestamp', resolveTimestamp(result.hasTimestamp, result.rfc3161?.verified ?? null, result.rfc3161?.reason));
-  if (result.hasRekor || result.rekorInclusion) {
-    add('8', 'Transparency log', resolveRekor(result.hasRekor, rekorInclusionVerifiedOffline(result), result.rekorVerified));
+  if (result.rekorCheck.status !== 'absent') {
+    add('8', 'Transparency log', resolveRekor(result.rekorCheck));
   }
   // #9 reads each reference's reason (#89): a file that could not be fetched is
   // attention, a mismatch or a malformed reference alarm. On a fully offline run no
@@ -1608,12 +1609,6 @@ function lifecycleMissingFieldSignal(events: LifecycleResolution['chain']): Trus
         ? `${events.length} events each ${phrases[0].replace(/^lacks/, 'lack')}, so none of them changes the status.`
         : `${events.length} events lack fields the standard requires, so none of them changes the status: one ${phrases.join('; one ')}.`;
   return { ...LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS.names_publisher, detail };
-}
-
-/** Whether #8's Merkle inclusion and signed checkpoint both verified offline. */
-function rekorInclusionVerifiedOffline(result: VerifyResult): boolean {
-  const incl = result.rekorInclusion;
-  return !!(incl && incl.inclusionVerified && incl.checkpointVerified);
 }
 
 /**
@@ -1803,9 +1798,8 @@ export function buildCheckRows(
   // #8 — Rekor transparency log (DEEP: offline Merkle inclusion + signed checkpoint
   // when a proof is carried — #119 P1; otherwise online hash-parity). The row reflects
   // whichever depth was actually reached.
-  if (result.hasRekor || result.rekorInclusion) {
+  if (result.rekorCheck.status !== 'absent') {
     const incl = result.rekorInclusion;
-    const inclusionVerifiedOffline = rekorInclusionVerifiedOffline(result);
     const math: MathLine[] = [];
     if (result.rekorDetails?.logIndex !== undefined)
       math.push({ label: 'Log index', value: String(result.rekorDetails.logIndex), mono: true });
@@ -1815,9 +1809,10 @@ export function buildCheckRows(
       if (incl.origin) math.push({ label: 'Checkpoint origin', value: incl.origin });
       math.push({
         label: 'Inclusion proof',
-        value: inclusionVerifiedOffline ? 'verified offline against the signed checkpoint' : 'not verified',
+        value: incl.inclusionVerified && incl.checkpointVerified ? 'verified offline against the signed checkpoint' : 'not verified',
       });
     }
+    if (result.rekorCheck.reason) math.push({ label: 'Reason', value: result.rekorCheck.reason, mono: true });
     rows.push(checkRow('8', math.length ? math : [{ label: 'Status', value: 'checked' }]));
   }
 
@@ -1971,6 +1966,8 @@ export interface Verdict {
  *   - #7: a timestamp token that does not verify for this package fails it; one whose
  *     only fault is an authority this verifier does not pin, intermediates it lacks
  *     or an algorithm it does not check caveats (`classifyTimestamp`, #94 D1).
+ *   - #8: a log proof that does not hold for this package fails it; an incomplete one,
+ *     a log this verifier does not pin or cannot reach caveats (`rekorCheck`).
  *   - #9: a referenced file fetched and not matching, or a malformed reference,
  *     fails; one that could not be fetched caveats, as #4 reads the same fact
  *     (`blobRefsOnlyUnfetched`, #89 D2).
@@ -1996,6 +1993,8 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
     (result.blobRefsVerified === false && !blobRefsOnlyUnfetched(result.blobRefs ?? [])) ||
     // A timestamp token that does not verify for this package (#94).
     classifyTimestamp(result.hasTimestamp, result.rfc3161) === 'fails' ||
+    // A transparency-log proof that does not hold for this package (§9.2 check #8).
+    result.rekorCheck.status === 'failed' ||
     // The envelope kid is not the one the package signs (#88).
     result.signingKeyIdConsistency?.status === 'signingKeyId_mismatch' ||
     result.signerIdentity?.status === 'signer_identity_mismatch' ||

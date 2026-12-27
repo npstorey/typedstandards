@@ -5,18 +5,19 @@
 // inclusion proof it ALSO runs cryptographic Merkle-inclusion verification against
 // the pinned log key (`rekor-inclusion.ts`, civic-ai-tools-website#119 P1) — the
 // same offline check a carried bundle runs. Node swaps: the SHA-512 prehash uses `@noble/hashes`
-// (via `rekorHashForPackage`), the base64 body decode uses `atob` + `TextDecoder`
-// instead of `Buffer`, and the network fetch is injected.
+// (via `rekorHashForPackage`, in `rekor-binding.ts`), the base64 body decode uses
+// `atob` + `TextDecoder` instead of `Buffer`, and the network fetch is injected.
 
-import { rekorHashForPackage } from './signature.ts';
-import { base64ToBytes } from './primitives.ts';
 import { type RekorInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
-import { verifyRekorInclusionForRecord } from './rekor-binding.ts';
+import { entryRecordsPackage, readRekorInclusion } from './rekor-binding.ts';
 import type { FetchLike } from './types.ts';
 
 export interface RekorVerifyResult {
   /** Hash-parity: the entry's recorded SHA-512 prehash matches the package. */
   verified: boolean;
+  /** Why `verified` is false: the entry the log returned is not this package's, or
+   *  no entry could be read from the log. */
+  reason?: 'entry_not_this_record' | 'log_unavailable';
   logIndex?: number;
   integratedTime?: number;
   logEntryUrl?: string;
@@ -52,32 +53,28 @@ export async function verifyRekorEntry(
     );
 
     if (!response.ok) {
-      return { verified: false };
+      return { verified: false, reason: 'log_unavailable' };
     }
 
     const result = (await response.json()) as Record<string, RekorLogEntry>;
     const entry = (Object.hasOwn(result, entryId) ? result[entryId] : undefined) || Object.values(result)[0];
-    if (!entry) return { verified: false };
+    if (!entry || typeof entry.body !== 'string' || entry.body === '') {
+      return { verified: false, reason: 'log_unavailable' };
+    }
 
-    // Decode the base64 body and cross-check both hash algorithm and value.
-    const bodyJson = new TextDecoder().decode(base64ToBytes(entry.body));
-    const body = JSON.parse(bodyJson);
-    const recordedHash: string | undefined = body?.spec?.data?.hash?.value;
-    const recordedAlgo: string | undefined = body?.spec?.data?.hash?.algorithm;
-    const expectedHash = rekorHashForPackage(packageHash);
-    const verified = recordedAlgo === 'sha512' && recordedHash === expectedHash;
+    // The entry's kind, version, hash algorithm and hash value (`rekor-binding.ts`).
+    const verified = entryRecordsPackage(entry.body, packageHash);
 
     // Deepen #8 (civic-ai-tools-website#119): when the entry carries an inclusion
     // proof, cryptographically verify Merkle inclusion against the pinned log key —
     // the same offline check a carried bundle runs, here over the fetched entry, and
     // bound to this record: an entry that does not record `packageHash` is not
     // verified (`rekor-binding.ts`).
-    const proof = entry.verification?.inclusionProof;
-    const inclusion =
-      proof && entry.body ? verifyRekorInclusionForRecord(entry.body, proof, packageHash) : undefined;
+    const inclusion = readRekorInclusion(entry.body, entry.verification?.inclusionProof, packageHash);
 
     return {
       verified,
+      ...(verified ? {} : { reason: 'entry_not_this_record' as const }),
       logIndex: entry.logIndex,
       integratedTime: entry.integratedTime,
       logEntryUrl: `https://search.sigstore.dev/?logIndex=${entry.logIndex}`,
@@ -85,7 +82,7 @@ export async function verifyRekorEntry(
     };
   } catch (err) {
     console.error('[verify] Rekor verification error:', err);
-    return { verified: false };
+    return { verified: false, reason: 'log_unavailable' };
   }
 }
 

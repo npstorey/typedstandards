@@ -194,6 +194,7 @@ function withCheck6(status: string | null): VerifyResult {
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
     hasRekor: true,
     hasTimestamp: false,
     rfc3161: null,

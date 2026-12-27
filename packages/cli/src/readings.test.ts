@@ -6,7 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { RFC3161_FAIL_REASONS, type Rfc3161VerifyResult, type RekorInclusionResult, type VerifyResult } from '@typedstandards/verify-core';
+import {
+  REKOR_REASON_STATUS,
+  RFC3161_FAIL_REASONS,
+  type RekorCheck,
+  type RekorCheckReason,
+  type Rfc3161VerifyResult,
+  type VerifyResult,
+} from '@typedstandards/verify-core';
 import { REKOR_INCLUDED_TIER, SITE_TABLES, TIMESTAMP_REASON_TIERS, readingsOf, type Tier } from './readings.ts';
 
 // Read at run time by path, so the site's source stays out of this package's
@@ -55,6 +62,7 @@ function clean(): VerifyResult {
     rekorVerified: null,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'absent' },
     hasRekor: false,
     hasTimestamp: false,
     rfc3161: null,
@@ -168,16 +176,18 @@ test('check #7: a token that verifies reads verified; one that does not reads as
   assert.deepEqual(reading(clean(), '#7'), []);
 });
 
-test('check #8: an inclusion proof that verifies offline reads REKOR_INCLUDED_TIER; one that does not reads attention, never alarm', () => {
-  const inclusion = (r: Partial<RekorInclusionResult>): VerifyResult => ({ ...clean(), rekorInclusion: r as RekorInclusionResult });
+test('check #8: a proof that verifies offline reads REKOR_INCLUDED_TIER; one that does not hold reads alarm, one not confirmed attention', () => {
+  const log = (rekorCheck: RekorCheck): VerifyResult => ({ ...clean(), rekorCheck });
   assert.ok(REKOR_INCLUDED_TIER === 'verified' || REKOR_INCLUDED_TIER === 'normal', `REKOR_INCLUDED_TIER is ${REKOR_INCLUDED_TIER}`);
-  assert.deepEqual(reading(inclusion({ inclusionVerified: true, checkpointVerified: true }), '#8'), [
+  assert.deepEqual(reading(log({ status: 'included' }), '#8'), [
     { check: '#8', field: 'rekorInclusion', status: 'included', tier: REKOR_INCLUDED_TIER },
   ]);
-  for (const reason of ['root_mismatch', 'checkpoint_signature_invalid', 'checkpoint_unknown_anchor'] as const) {
-    const verifiedFold = reason !== 'root_mismatch';
-    assert.deepEqual(reading(inclusion({ inclusionVerified: verifiedFold, checkpointVerified: false, reason }), '#8'), [
-      { check: '#8', field: 'rekorInclusion', status: reason, tier: 'attention' },
+  assert.deepEqual(reading(log({ status: 'matched' }), '#8'), [
+    { check: '#8', field: 'rekorVerified', status: 'matched', tier: 'verified' },
+  ]);
+  for (const [reason, status] of Object.entries(REKOR_REASON_STATUS) as Array<[RekorCheckReason, 'failed' | 'unconfirmed']>) {
+    assert.deepEqual(reading(log({ status, reason }), '#8'), [
+      { check: '#8', field: 'rekorInclusion', status: reason, tier: status === 'failed' ? 'alarm' : 'attention' },
     ]);
   }
   // A log entry with no inclusion proof: the host names an entry, nothing offline confirms it.

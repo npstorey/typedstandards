@@ -10,8 +10,8 @@
 //
 // Checks #7 (an RFC 3161 token) and #8 (a transparency-log inclusion proof) arise on
 // the commitment view a host serves (typedstandards#166). verify-core checks both
-// offline, and check #8 checks that the carried entry body records this record's
-// hash. `verify` does not give verify-core the view's log entry id, since verify-core
+// offline, and check #8 checks that the carried entry body is this record's entry.
+// A proof that does not hold fails the record (§9.2 checks #7 and #8). `verify` does not give verify-core the view's log entry id, since verify-core
 // would fetch that entry from the log; the log's copy of the entry is reported not
 // checked, and check #8's hash parity (`rekorVerified`) reads null: not confirmed,
 // never confirmed or failed.
@@ -29,6 +29,7 @@ import {
   type ContentHashStatus,
   type ContentProfileStatus,
   type KeyTrustStatus,
+  type RekorCheckStatus,
   type Rfc3161FailReason,
   type SignerIdentityCheckStatus,
   type SigningKeyIdConsistencyStatus,
@@ -121,8 +122,8 @@ export const TIMESTAMP_REASON_TIERS = {
   chain_outside_validity: TIMESTAMP.unconfirmed,
 } as const satisfies Record<Rfc3161FailReason, Tier>;
 
-// REKOR_SIGNALS, trust-signal.ts:570.
-const REKOR = { included: 'verified', matched: 'verified', unconfirmed: 'attention', absent: 'normal' } as const satisfies Record<string, Tier>;
+// REKOR_SIGNALS, trust-signal.ts.
+const REKOR: Record<RekorCheckStatus, Tier> = { included: 'verified', matched: 'verified', failed: 'alarm', unconfirmed: 'attention', absent: 'normal' };
 
 /** The tier of check #8's `included` reading: an inclusion proof and its signed
  *  checkpoint that verify offline. Set here only. */
@@ -246,7 +247,7 @@ export interface CarriedNode {
 
 /** What a commitment view carried for check #8 that verify-core is not given offline. */
 export interface CarriedProofs {
-  /** The view names a transparency-log entry (`rekorEntryId`). */
+  /** The view names a transparency-log entry (a `rekorEntryId` that is not empty). */
   rekorEntryCarried?: boolean;
 }
 
@@ -265,10 +266,10 @@ export interface ReadingTarget {
  * (`missingFields`, which `verifyLifecycleChain` records on the node's view):
  * attention when the node names the record's signer (`namesTarget`), normal on a
  * third party's. Check #7 reads the token verify-core checked, as the site's verdict
- * reads it (`classifyTimestamp`). Check #8 reads as the site's `resolveRekor` does
- * with no log confirmation: `included` when the inclusion proof and its checkpoint
- * verify, and not confirmed when the view names a log entry (`carriedProofs`) or
- * carries a proof that does not verify.
+ * reads it (`classifyTimestamp`). Check #8 reads verify-core's one status for it
+ * (`rekorCheck`), as the site does: the reason stands in for `failed` (alarm) and
+ * `unconfirmed` (attention), and `not_carried` is a view that names a log entry
+ * (`carriedProofs`) and carries no proof.
  */
 export function readingsOf(
   result: VerifyResult,
@@ -304,12 +305,11 @@ export function readingsOf(
       add('#7', 'rfc3161', reason ?? 'not_evaluated', tier);
     }
   }
-  const inclusion = result.rekorInclusion;
-  if (inclusion?.inclusionVerified && inclusion.checkpointVerified) {
-    add('#8', 'rekorInclusion', 'included', REKOR_INCLUDED_TIER);
-  } else if (inclusion || result.hasRekor || carriedProofs?.rekorEntryCarried) {
-    if (result.rekorVerified === true) add('#8', 'rekorVerified', 'matched', REKOR.matched);
-    else add('#8', 'rekorInclusion', inclusion ? (inclusion.reason ?? 'not_verified') : 'not_carried', REKOR.unconfirmed);
+  const log = result.rekorCheck;
+  if (log.status !== 'absent') {
+    add('#8', log.status === 'matched' ? 'rekorVerified' : 'rekorInclusion', log.reason ?? log.status, REKOR[log.status]);
+  } else if (carriedProofs?.rekorEntryCarried) {
+    add('#8', 'rekorInclusion', 'not_carried', REKOR.unconfirmed);
   }
   result.blobRefs.forEach((ref) => {
     const status = ref.ok ? 'ok' : (ref.reason ?? 'fetch_failed');

@@ -34,6 +34,8 @@ import type {
   BlobRefVerifyReason,
   CaptureMethod,
   ContentProfileStatus,
+  RekorCheck,
+  RekorCheckStatus,
   Rfc3161FailReason,
   SignatureFailReason,
   SigningKeyIdConsistencyStatus,
@@ -574,9 +576,11 @@ export const TIMESTAMP_FAILURE_NOTES: Record<TimestampFailureClass, string> = {
 // As of verify-core 0.6.0 (#119 P1), when an inclusion proof is carried the entry's
 // RFC 6962 Merkle path is recomputed and the signed checkpoint is verified against a
 // pinned Rekor log key — offline, no network. `included` is that strong verdict.
-// Packages without a carried proof fall back to `matched` (online hash-parity); an
-// unreachable / unconfirmed log is `unconfirmed` (Attention, not Alarm — a transient
-// outage is the common cause and the log is not the package's content).
+// Packages without a carried proof fall back to `matched` (online hash-parity). An
+// unreachable log, an incomplete proof and a checkpoint of a log this verifier does not
+// pin are `unconfirmed` (Attention). A proof supplied in full that does not hold for this
+// package, or an entry of the log that is another package's, is `failed` (Alarm; spec
+// §9.2 check #8). verify-core decides which it is (`rekorCheck`).
 
 export const REKOR_SIGNALS = {
   included: {
@@ -591,28 +595,25 @@ export const REKOR_SIGNALS = {
     detail:
       'A matching entry was confirmed in the Sigstore Rekor transparency log (entry-hash parity; no inclusion proof was carried for offline recomputation).',
   },
+  failed: {
+    tier: 'alarm',
+    label: 'Transparency-log proof did not verify',
+    detail:
+      'A transparency-log proof is supplied and does not hold for this package: the entry is another package’s, its path does not lead to the stated root, or the log’s signed checkpoint does not match it.',
+  },
   unconfirmed: {
     tier: 'attention',
     label: 'Transparency-log entry not confirmed',
     detail:
-      'This package references a transparency-log entry that could not be confirmed — the log may be unreachable.',
+      'This package references a transparency-log entry that could not be confirmed: the log may be unreachable, the proof incomplete, or the log one this verifier does not pin.',
   },
   absent: {
     tier: 'normal',
     label: 'Not in a transparency log',
     detail: 'This package was not recorded in a public transparency log.',
   },
-} as const satisfies Record<string, TrustSignalDescriptor>;
-export const resolveRekor = (
-  hasRekor: boolean,
-  inclusionVerifiedOffline: boolean,
-  rekorVerified: boolean | null,
-): TrustSignalDescriptor => {
-  if (inclusionVerifiedOffline) return REKOR_SIGNALS.included;
-  if (!hasRekor) return REKOR_SIGNALS.absent;
-  if (rekorVerified === true) return REKOR_SIGNALS.matched;
-  return REKOR_SIGNALS.unconfirmed;
-};
+} as const satisfies Record<RekorCheckStatus, TrustSignalDescriptor>;
+export const resolveRekor = (check: RekorCheck): TrustSignalDescriptor => REKOR_SIGNALS[check.status];
 
 // --- #9 BlobRef integrity (blobRefsVerified: boolean | null) -------------
 

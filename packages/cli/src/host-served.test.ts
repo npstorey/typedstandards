@@ -167,14 +167,38 @@ test('a timestamp token that does not verify for the package reads alarm: exit 1
   assert.deepEqual(failures.map((f) => `${f.check} ${f.field}`), ['#7 rfc3161']);
 });
 
-test('an inclusion proof that does not verify reads attention, never alarm', async () => {
+test('an inclusion proof that does not hold reads alarm: exit 1, a check #8 failure', async () => {
   const view = await hostServed();
   const proof = JSON.parse(view['rekorInclusionProof'] as string) as { hashes: string[] };
   proof.hashes[0] = proof.hashes[0].replace(/^./, (c) => (c === '0' ? '1' : '0'));
   view['rekorInclusionProof'] = JSON.stringify(proof);
   const r = await verify({ 'view.json': view }, ['--input', 'view.json']);
+  assert.equal(r.code, EXIT.verificationFailed, r.err);
+  assert.deepEqual(r.json()['failures'], [{ check: '#8', field: 'rekorInclusion', status: 'root_mismatch' }]);
+});
+
+test('an inclusion proof carried as a JSON object reads as its JSON text does', async () => {
+  const view = await hostServed();
+  view['rekorInclusionProof'] = JSON.parse(view['rekorInclusionProof'] as string);
+  const r = await verify({ 'view.json': view }, ['--input', 'view.json']);
   assert.equal(r.code, EXIT.ok, r.err);
-  assert.match(r.err, /#8 rekorInclusion: root_mismatch \(attention\)/);
+  assert.doesNotMatch(r.err, /#8/);
+  view['rekorInclusionProof'] = 1;
+  assert.equal((await verify({ 'view.json': view }, ['--input', 'view.json'])).code, EXIT.usage);
+});
+
+test('proof fields that are empty strings are no proof: exit 0, and no check #7 or #8 line', async () => {
+  const view = { ...(await hostServed()), rfc3161Timestamp: '', rekorEntryId: '', rekorInclusionProof: '', rekorEntryBody: '' };
+  const r = await verify({ 'view.json': view }, ['--input', 'view.json']);
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.doesNotMatch(r.err, /#7|#8|entry/);
+});
+
+test('{} as the inclusion proof reads attention', async () => {
+  const view = { ...(await hostServed()), rekorInclusionProof: '{}' };
+  const r = await verify({ 'view.json': view }, ['--input', 'view.json']);
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.match(r.err, /#8 rekorInclusion: proof_incomplete \(attention\)/);
 });
 
 test('a log entry id with no inclusion proof reads attention, and the log\'s copy is reported not checked', async () => {

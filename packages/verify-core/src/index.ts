@@ -30,6 +30,7 @@ export * from './checks.ts';
 export * from './lifecycle.ts';
 export * from './rekor.ts';
 export * from './rekor-inclusion.ts';
+export { REKOR_REASON_STATUS, type RekorCheck, type RekorCheckReason, type RekorCheckStatus } from './rekor-binding.ts';
 export * from './asn1.ts';
 export * from './x509.ts';
 export * from './rfc3161.ts';

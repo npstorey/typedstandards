@@ -178,12 +178,20 @@ interface ParsedToken {
   certs: X509Cert[];
 }
 
-function parseToken(buf: Uint8Array): ParsedToken {
-  const resp = readNode(buf, 0);
-  const respKids = children(buf, resp);
-  const status = content(buf, children(buf, respKids[0])[0]);
+/** The ContentInfo of the token: the value itself when it is a `TimeStampToken`
+ *  alone (its first child is an OBJECT IDENTIFIER), else the token of a
+ *  `TimeStampResp` whose status is granted. */
+function tokenContentInfo(buf: Uint8Array): DerNode {
+  const outer = readNode(buf, 0);
+  const kids = children(buf, outer);
+  if (kids[0]?.tag === 0x06) return outer;
+  const status = content(buf, children(buf, kids[0])[0]);
   if (status.length !== 1 || status[0] > 1) throw new Asn1Error('PKIStatus not granted');
-  const ciKids = children(buf, respKids[1]);
+  return kids[1];
+}
+
+function parseToken(buf: Uint8Array): ParsedToken {
+  const ciKids = children(buf, tokenContentInfo(buf));
   if (oidToString(buf, ciKids[0]) !== OID_SIGNED_DATA) throw new Asn1Error('not signedData');
   const sd = children(buf, children(buf, ciKids[1])[0]);
 
