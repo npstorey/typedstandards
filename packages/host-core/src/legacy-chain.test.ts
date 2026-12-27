@@ -24,8 +24,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildEnvelope, deriveKeyDerivedIdentifierFromKey, signEnvelopeHash, type EnvelopeInput } from '@typedstandards/produce-core';
 import { resolvePackageType } from '@typedstandards/verify-core';
-import { HostError, buildHost, displayOf, parseIndex, parsePolicy, type HostIndex } from './index.ts';
-import { INPUT, host, loadDir, readJson } from './harness.test.ts';
+import { HostError, INDEX_PATH, buildHost, displayOf, parseIndex, parsePolicy, verifyServed, type HostIndex } from './index.ts';
+import { INPUT, host, loadDir, readJson, signNote, withEdited } from './harness.test.ts';
 
 type Json = Record<string, unknown>;
 interface Signed {
@@ -168,6 +168,20 @@ test('legacy chain (bin): build states content/analysis/v1, check passes, verify
       rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+test('verify: an index that lists a package with no type as anything but content/analysis/v1 fails that record', async () => {
+  const signer = { bindingTier: 'pseudonymous', identifier: 'publisher-key-1', displayName: 'Test signer' };
+  const signed = JSON.parse(JSON.stringify(signNote(1, new Uint8Array(32).fill(1), signer))) as Signed;
+  assert.equal('type' in signed.package, false);
+  const { files } = buildOne(signed, {});
+  const asBuilt = await verifyServed(files);
+  assert.equal(asBuilt.ok, true, asBuilt.lines.join('\n'));
+
+  const report = await verifyServed(withEdited<HostIndex>(files, INDEX_PATH, (index) => { index.records[0].type = 'attestation/certifies/v1'; }));
+  assert.ok(report.lines.includes("  FAIL  active     legacy: the index's type is not the package's, as verify-core resolves it"), report.lines.join('\n'));
+  assert.equal(report.totals.failed, 1);
+  assert.equal(report.ok, false);
 });
 
 test('property: parseIndex accepts every index build returns, the legacy-chain case included', () => {

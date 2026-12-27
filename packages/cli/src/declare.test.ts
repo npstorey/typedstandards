@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import * as produceCore from '@typedstandards/produce-core';
 import { deriveKeyDerivedIdentifierFromKey } from '@typedstandards/produce-core';
 import { EXIT } from './errors.ts';
-import { SEED_VARIABLE, cli, newSeed, scratch } from './harness.test.ts';
+import { RFC8032_TEST_1, RFC8032_TEST_1_B64, SEED_VARIABLE, cli, newSeed, scratch } from './harness.test.ts';
 
 type Json = Record<string, unknown>;
 
@@ -299,6 +299,27 @@ test('declare refuses, exit 2 and nothing on stdout: a member outside the declar
       assert.equal(r.stdout.length, 0);
       assert.match(r.err, message);
     }
+  } finally {
+    dir.cleanup();
+  }
+});
+
+// `declare` runs its own offline verification before it prints, as `sign` does.
+test('declare exits 1 and prints nothing when its signer names the did:key of another key (#14)', () => {
+  const dir = scratch();
+  try {
+    const naming = (seed: Uint8Array) =>
+      declare(dir, RFC8032_TEST_1_B64, {
+        hostIdentifier: 'https://records.example.org',
+        signer: { bindingTier: 'pseudonymous', displayName: 'Example Host', identifier: deriveKeyDerivedIdentifierFromKey(seed) },
+      });
+    const own = naming(Buffer.from(RFC8032_TEST_1, 'hex'));
+    assert.equal(own.code, EXIT.ok, own.err);
+
+    const other = naming(new Uint8Array(32).fill(2));
+    assert.match(other.err, /#14 signerIdentity: key_derived_mismatch \(alarm\)/);
+    assert.equal(other.code, EXIT.verificationFailed);
+    assert.equal(other.stdout.length, 0);
   } finally {
     dir.cleanup();
   }

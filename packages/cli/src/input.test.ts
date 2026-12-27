@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { buildEnvelope, type EnvelopeInput } from '@typedstandards/produce-core';
 import { EXIT } from './errors.ts';
 import { run } from './run.ts';
-import { SEED_VARIABLE, fileInput, golden, memoryIo, newSeed } from './harness.test.ts';
+import { RFC8032_TEST_1_B64, SEED_VARIABLE, fileInput, golden, memoryIo, newSeed } from './harness.test.ts';
 
 const base = golden.envelopeCases.find((c) => c.name === 'v01-default')!.input;
 
@@ -116,4 +116,32 @@ test('verify refuses input that is neither what sign prints nor a commitment vie
     assert.equal(await run(['verify', '--input', 'in.json'], io), EXIT.usage, io.err.join(''));
     assert.match(io.err.join(''), message);
   }
+});
+
+// Every JSON file the CLI reads is exact UTF-8: a byte that is not is refused, never
+// read as U+FFFD.
+test('a JSON input that is not UTF-8 exits 2: sign signs nothing, and verify gives no result', async () => {
+  const env = { [SEED_VARIABLE]: RFC8032_TEST_1_B64 };
+  const latin1 = (text: string) => new Uint8Array(Buffer.from(text, 'latin1'));
+
+  const input = JSON.stringify(fileInput({ output: 'a result', summary: 'Caf\u00e9 inspections' }));
+  const asUtf8 = memoryIo({ 'input.json': input }, env);
+  assert.equal(await run(['sign', '--input', 'input.json'], asUtf8), EXIT.ok, asUtf8.err.join(''));
+  const asLatin1 = memoryIo({ 'input.json': latin1(input) }, env);
+  assert.equal(await run(['sign', '--input', 'input.json'], asLatin1), EXIT.usage, asLatin1.err.join(''));
+  assert.deepEqual(asLatin1.out, []);
+  assert.match(asLatin1.err.join(''), /--input input\.json is not UTF-8 text/);
+
+  // A record whose signed summary holds U+FFFD, with the lone byte 0xFF in its place.
+  const signing = memoryIo({ 'input.json': JSON.stringify(fileInput({ output: 'a result', summary: 'one \ufffd mark' })) }, env);
+  assert.equal(await run(['sign', '--input', 'input.json'], signing), EXIT.ok, signing.err.join(''));
+  const record = signing.out.join('');
+  const whole = memoryIo({ 'record.json': record });
+  assert.equal(await run(['verify', '--input', 'record.json'], whole), EXIT.ok, whole.err.join(''));
+  const bytes = latin1(record.replaceAll('\ufffd', '\u00ff'));
+  assert.ok(bytes.includes(0xff));
+  const io = memoryIo({ 'record.json': bytes });
+  assert.equal(await run(['verify', '--input', 'record.json'], io), EXIT.usage, io.err.join(''));
+  assert.deepEqual(io.out, []);
+  assert.match(io.err.join(''), /--input record\.json is not UTF-8 text/);
 });

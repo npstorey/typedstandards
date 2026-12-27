@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { checkServed } from './index.ts';
 import { EXPECTED, INPUT, host, loadDir, text } from './harness.test.ts';
 
 function scratch(): string {
@@ -56,6 +57,42 @@ test('bin: check passes on a fresh build and fails on a changed, missing or unli
         '',
       ].join('\n'),
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('check compares whole files: a served file cut short or emptied differs from a fresh build', () => {
+  const built = loadDir(EXPECTED);
+  const path = 'bundles/core.bundle.json';
+  const whole = built.get(path)!;
+  assert.equal(checkServed(built, new Map(built)).ok, true);
+  for (const length of [0, Math.floor(whole.length / 2), whole.length - 1]) {
+    assert.deepEqual(
+      checkServed(built, new Map([...built, [path, whole.slice(0, length)]])),
+      { ok: false, lines: [`  FAIL  ${path}: differs from a fresh build`, 'check: FAILED; 53 of 54 built files are served unchanged'] },
+      `cut to ${length} of ${whole.length} bytes`,
+    );
+  }
+});
+
+// `build` leaves an earlier registry file where it is, so a host that drops its
+// registry serves one that its index does not name.
+test('bin: verify exits 1 when only the registry check fails and every record is ok', () => {
+  const dir = scratch();
+  try {
+    const path = join(dir, 'site', 'host.json');
+    const build = (): void => {
+      const r = host(['build', '--manifest', path]);
+      assert.equal(r.code, 0, r.err);
+    };
+    build();
+    writeFileSync(path, JSON.stringify({ ...(JSON.parse(readFileSync(path, 'utf8')) as object), registry: null }));
+    build();
+    const r = host(['verify', '--out', join(dir, 'site', 'docs')]);
+    assert.match(r.out, /^records: 52 listed, 52 ok, 0 failed;/m);
+    assert.match(r.out, /\nresult: FAILED \(registry\)\n$/);
+    assert.equal(r.code, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

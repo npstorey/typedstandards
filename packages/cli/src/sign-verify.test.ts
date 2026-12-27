@@ -7,8 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { signEnvelopeHash } from '@typedstandards/produce-core';
 import { verifyRecord } from '@typedstandards/verify-core';
+import { EXIT } from './errors.ts';
 import { run } from './run.ts';
-import { SEED_VARIABLE, cli, fileInput, memoryIo, newSeed, scratch } from './harness.test.ts';
+import { RFC8032_TEST_1_B64, SEED_VARIABLE, cli, fileInput, memoryIo, newSeed, scratch } from './harness.test.ts';
 
 const FILE = 'A signed file.\nIts second line.\n';
 
@@ -142,5 +143,25 @@ test('the same input, ids and seed reproduce the output byte for byte', () => {
     assert.equal(a.out, b.out);
   } finally {
     dir.cleanup();
+  }
+});
+
+// A --blob file is checked against a reference or the call is refused: `verify` never
+// prints a result for a call that names a file it did not check.
+test('verify refuses one --blob file that matches no reference and has none left to pair with', async () => {
+  const files = { 'input.json': JSON.stringify(fileInput()), 'file.txt': FILE, 'other.txt': 'Another file.\n' };
+  const cases: Array<[label: string, signFlags: string[], blobs: string[]]> = [
+    ['an inline record, which has no reference', [], ['other.txt']],
+    ['a record whose one reference another file matches', ['--output-url', 'https://files.example/file.txt'], ['file.txt', 'other.txt']],
+  ];
+  for (const [label, signFlags, blobs] of cases) {
+    const signing = memoryIo(files, { [SEED_VARIABLE]: RFC8032_TEST_1_B64 });
+    assert.equal(await run(['sign', '--input', 'input.json', '--output-file', 'file.txt', ...signFlags], signing), EXIT.ok, signing.err.join(''));
+
+    const io = memoryIo({ ...files, 'signed.json': signing.out.join('') });
+    const code = await run(['verify', '--input', 'signed.json', ...blobs.flatMap((b) => ['--blob', b])], io);
+    assert.equal(code, EXIT.usage, `${label}: ${io.out.join('')}${io.err.join('')}`);
+    assert.deepEqual(io.out, [], label);
+    assert.match(io.err.join(''), /--blob other\.txt: matches no BlobRef in the record/, label);
   }
 });

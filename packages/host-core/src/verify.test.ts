@@ -16,8 +16,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyRecord } from '@typedstandards/verify-core';
-import { verifyServed } from './index.ts';
-import { EXPECTED, FIXTURE, host, loadDir, text } from './harness.test.ts';
+import { HostError, INDEX_PATH, REGISTRY_PATH, buildHost, parseIndex, verifyServed, type HostIndex, type JsonObject, type RegistryDocument, type VerifyReport } from './index.ts';
+import { EXPECTED, FIXTURE, INPUT, encodeJson, host, loadDir, text, withEdited } from './harness.test.ts';
 
 const GOLDEN = readFileSync(join(FIXTURE, 'verify-output.txt'), 'utf8');
 
@@ -116,4 +116,129 @@ test('verify: an altered carried attestation fails its record', async () => {
   assert.equal(report.ok, false);
   const line = report.lines.find((l) => l.includes(' map/header'));
   assert.match(line ?? '', /^ {2}FAIL {2}active {5}map\/header: /);
+});
+
+// The rules of verify.ts's header, "A record is ok when", one test each. Every case
+// edits a copy of the fixture's served files, or of its inputs before a build, so
+// that the rule named is the only one the record does not meet.
+
+const CORE = 'bundles/core.bundle.json';
+
+/** The report's line for one record. */
+const lineOf = (report: VerifyReport, name: string): string => report.lines.find((l) => l.endsWith(` ${name}`) || l.includes(` ${name}: `)) ?? '';
+
+/** The run fails on one record, whose line is exactly `line`. */
+function assertOneFailure(report: VerifyReport, name: string, line: string): void {
+  assert.equal(lineOf(report, name), line);
+  assert.equal(report.totals.failed, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.lines.at(-1), 'result: FAILED (records)');
+}
+
+/** The fixture's inputs with `map/header`'s withdrawal edited, built and then verified. */
+async function verifyWithWithdrawal(edit: (carried: { nodeId: string; signature: Record<string, string> }) => void): Promise<VerifyReport> {
+  const input = loadDir(INPUT);
+  const manifest = JSON.parse(text(input.get('host.json'))) as { records: Array<{ name: string; attestations: string[] }> };
+  const path = manifest.records.find((r) => r.name === 'map/header')!.attestations[0];
+  return verifyServed(buildHost(manifest, withEdited(input, path, edit)).files);
+}
+
+test('verify: #2 must read true, so a well-formed signature over another record fails the record', async () => {
+  const served = loadDir(EXPECTED);
+  const other = JSON.parse(text(served.get('bundles/map/header.bundle.json'))) as { signature: Record<string, string> };
+  const report = await verifyServed(
+    withEdited<{ signature: Record<string, string> }>(served, CORE, (b) => {
+      assert.equal(b.signature['publicKey'], other.signature['publicKey'], 'one key signed both');
+      b.signature['signature'] = other.signature['signature'];
+    }),
+  );
+  assertOneFailure(report, 'core', '  FAIL  active     core: #2 signatureValid false');
+});
+
+test('verify: under a served registry #5 must read active, so a registry that does not list the key fails every record', async () => {
+  let served = loadDir(EXPECTED);
+  const registry = JSON.parse(text(served.get(REGISTRY_PATH))) as RegistryDocument;
+  registry.keys[0].kid = 'another-key';
+  for (const path of served.keys()) {
+    // Every bundle carries the served registry, so only #5 can fail.
+    if (path.endsWith('.bundle.json')) served = withEdited<JsonObject>(served, path, (b) => { b['trustRegistry'] = registry; });
+  }
+  served.set(REGISTRY_PATH, encodeJson(registry));
+  const report = await verifyServed(served);
+  assert.equal(report.totals.failed, 52);
+  assert.equal(report.ok, false);
+  assert.match(lineOf(report, 'core'), /^ {2}FAIL {2}active {5}core: #5 keyTrust (?!active)\w+$/);
+});
+
+test('verify: a carried attestation must target the record that carries it', async () => {
+  const served = loadDir(EXPECTED);
+  const header = JSON.parse(text(served.get('bundles/map/header.bundle.json'))) as JsonObject;
+  const report = await verifyServed(withEdited<JsonObject>(served, CORE, (b) => { b['lifecycleAttestations'] = header['lifecycleAttestations']; }));
+  assertOneFailure(report, 'core', '  FAIL  active     core: #10 lifecycleAttestations[0] targets another record');
+});
+
+test('verify: a carried attestation\'s nodeId must be its node\'s hash, whatever its signature reads', async () => {
+  const report = await verifyWithWithdrawal((carried) => { carried.nodeId = '0'.repeat(64); });
+  assertOneFailure(report, 'map/header', '  FAIL  active     map/header: #10 lifecycleAttestations[0].nodeId does not match the node');
+});
+
+test('verify: a carried attestation must be signed, so an empty signature or publicKey fails its record', async () => {
+  for (const field of ['signature', 'publicKey']) {
+    const report = await verifyWithWithdrawal((carried) => { carried.signature[field] = ''; });
+    assertOneFailure(report, 'map/header', '  FAIL  active     map/header: #10 lifecycleAttestations[0].signature null');
+  }
+});
+
+test('verify: the index\'s withdrawn fields must be the signed attestation\'s, not only its status', async () => {
+  for (const [field, value] of [['at', '2001-01-01T00:00:00.000Z'], ['reason', 'Another reason']] as const) {
+    let name = '';
+    const report = await verifyServed(
+      withEdited<HostIndex>(loadDir(EXPECTED), INDEX_PATH, (index) => {
+        const rec = index.records.find((r) => r.status === 'withdrawn')!;
+        name = rec.name;
+        rec.withdrawn = { ...rec.withdrawn!, [field]: value };
+      }),
+    );
+    assertOneFailure(report, name, `  FAIL  withdrawn  ${name}: #10 the index's withdrawn fields differ from what the carried attestations give`);
+  }
+});
+
+test('verify: the view\'s contentHash must be its package\'s, and be stated when the package states one', async () => {
+  const edits: Array<(b: JsonObject) => void> = [(b) => { b['contentHash'] = { sha256: '0'.repeat(64) }; }, (b) => { delete b['contentHash']; }];
+  for (const edit of edits) {
+    const report = await verifyServed(withEdited(loadDir(EXPECTED), CORE, edit));
+    assertOneFailure(report, 'core', "  FAIL  active     core: the view's contentHash differ from the package's");
+  }
+});
+
+test('verify: a view must carry the served registry itself, not another one', async () => {
+  const report = await verifyServed(withEdited<{ trustRegistry: RegistryDocument }>(loadDir(EXPECTED), CORE, (b) => { b.trustRegistry.keys[0].status = 'revoked'; }));
+  assertOneFailure(report, 'core', '  FAIL  active     core: the view does not carry the served registry');
+});
+
+test('verify: the index\'s trustRegistryUrl must be this host\'s own registry path', async () => {
+  const served = loadDir(EXPECTED);
+  const { host: own, trustRegistryUrl } = JSON.parse(text(served.get(INDEX_PATH))) as HostIndex;
+  assert.equal(trustRegistryUrl, `${own}${REGISTRY_PATH}`);
+  // The index and every view name one URL, on another host and with the same path.
+  const other = `https://other-host.example/${REGISTRY_PATH}`;
+  const moved = new Map([...served].map(([path, bytes]) => [path, new TextEncoder().encode(text(bytes).replaceAll(`"trustRegistryUrl": "${trustRegistryUrl}"`, `"trustRegistryUrl": "${other}"`))] as const));
+  const report = await verifyServed(moved);
+  assert.ok(
+    report.lines.includes(`registry: ${INDEX_PATH} names ${other}, not ${own}${REGISTRY_PATH}, so the served copy is not what a verifier fetches`),
+    report.lines.slice(-4).join('\n'),
+  );
+  assert.equal(report.ok, false);
+  assert.match(report.lines.at(-1) ?? '', /^result: FAILED \(.*registry.*\)$/);
+});
+
+test('verify: an index whose version is not 1 is refused, not read under v1\'s rules', async () => {
+  const served = loadDir(EXPECTED);
+  const index = JSON.parse(text(served.get(INDEX_PATH))) as JsonObject;
+  const refused = (err: unknown): boolean => err instanceof HostError && /version must be 1/.test(err.message);
+  assert.doesNotThrow(() => parseIndex(index));
+  for (const version of [2, 0, '1', null]) {
+    assert.throws(() => parseIndex({ ...index, version }), refused, `version ${JSON.stringify(version)}`);
+  }
+  await assert.rejects(verifyServed(withEdited<JsonObject>(served, INDEX_PATH, (i) => { i['version'] = 2; })), refused);
 });

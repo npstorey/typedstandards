@@ -6,13 +6,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyLifecycleChain, type CarriedLifecycleNode } from '@typedstandards/verify-core';
 import { EXIT } from './errors.ts';
-import { SEED_VARIABLE, cli, fileInput, golden, newSeed, scratch } from './harness.test.ts';
+import { RFC8032_TEST_1_B64, SEED_VARIABLE, cli, fileInput, golden, newSeed, scratch } from './harness.test.ts';
 
 const FILE = 'A signed file.\n';
 const SIGNER = { bindingTier: 'pseudonymous', displayName: 'Example signer' };
 
-function signed(dir: ReturnType<typeof scratch>, env: Record<string, string>) {
-  const r = cli(['sign', '--input', dir.write('input.json', JSON.stringify(fileInput())), '--output-file', dir.write('file.txt', FILE)], { env });
+function signed(dir: ReturnType<typeof scratch>, env: Record<string, string>, input = fileInput()) {
+  const r = cli(['sign', '--input', dir.write('input.json', JSON.stringify(input)), '--output-file', dir.write('file.txt', FILE)], { env });
   assert.equal(r.code, 0, r.err);
   return { path: dir.write('signed.json', r.out), doc: r.json() as { envelopeHash: string; package: Record<string, unknown> } };
 }
@@ -130,5 +130,38 @@ test('view refuses to build a view of a record that does not verify (exit 1, not
     assert.equal(r.stdout.length, 0);
   } finally {
     dir.cleanup();
+  }
+});
+
+// produce-core's CommitmentViewInput: captureMethod is `null`, emitted, when the
+// package names none.
+test('view states captureMethod null when the signed package names none', () => {
+  const dir = scratch();
+  try {
+    const { captureMethod: _captureMethod, ...input } = fileInput();
+    const s = signed(dir, { [SEED_VARIABLE]: RFC8032_TEST_1_B64 }, input);
+    assert.ok(!('captureMethod' in (s.doc.package['metadata'] as object)), 'the signed package names no capture method');
+    const r = cli(['view', '--signed', s.path, '--visibility', 'public']);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.json()['captureMethod'], null);
+  } finally {
+    dir.cleanup();
+  }
+});
+
+test('withdraw refuses a targetNodeId with anything after its 64 hex characters, and prints nothing', () => {
+  const withdraw = (targetNodeId: string) =>
+    cli(['withdraw', '--input', '-'], {
+      env: { [SEED_VARIABLE]: RFC8032_TEST_1_B64 },
+      stdin: JSON.stringify({ targetNodeId, reason: 'r', signer: SIGNER }),
+    });
+  const target = 'a'.repeat(64);
+  const exact = withdraw(target);
+  assert.equal(exact.code, 0, exact.err);
+  for (const extra of ['\n', ' ', 'a', '.json']) {
+    const r = withdraw(target + extra);
+    assert.equal(r.code, EXIT.usage, `${JSON.stringify(extra)} after the hash: ${r.err}`);
+    assert.match(r.err, /targetNodeId must be .*64 lowercase hex/);
+    assert.equal(r.stdout.length, 0);
   }
 });
