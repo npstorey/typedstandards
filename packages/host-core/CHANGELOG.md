@@ -3,7 +3,10 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.1.6 — 2026-12-27
+
+**A patch**: documentation, two error messages, and checks that could not fire. No export, output or exit
+code changes.
 
 - **The README, the source comments and two error messages no longer name 0.1.0
   (typedstandards#133).** Each statement holds for every version since, so it is made
