@@ -3,7 +3,10 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.5.0 — 2026-12-27
+
+**A minor bump**: `attest` signs a new type, `verify` takes a new input, and `verify`, `sign` and `view` exit 1
+on some records on which they exited 0 (the first and third entries). No dependency range changes.
 
 - **`verify` follows checks #14 and #15 of the specification (§9.2, §8.3.3). Some records that
   exited 0 now exit 1:**

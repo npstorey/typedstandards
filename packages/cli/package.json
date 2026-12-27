@@ -1,6 +1,6 @@
 {
   "name": "@typedstandards/cli",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Sign, withdraw, attest, build a commitment view for, and verify Typed Standards records, and declare a host, from the command line, through @typedstandards/produce-core and @typedstandards/verify-core. JSON in, JSON out; the signing seed comes from one environment variable.",
   "license": "MIT",
   "author": "Nathan Storey",
