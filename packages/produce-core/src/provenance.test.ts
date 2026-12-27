@@ -87,6 +87,12 @@ test('edge helpers: by-id reference shapes', () => {
   });
 });
 
+test('provWasDerivedFrom names every source, in order', () => {
+  assert.deepEqual(provWasDerivedFrom(['urn:d1', 'urn:d2', 'urn:d3']), {
+    'prov:wasDerivedFrom': [{ '@id': 'urn:d1' }, { '@id': 'urn:d2' }, { '@id': 'urn:d3' }],
+  });
+});
+
 test('a composed mini-graph matches the hand-built JSON-LD shape', () => {
   const ctx = makeProvContext({ prov: PROV_NS, xsd: XSD_NS, dcterms: DCTERMS_NS });
   const graph = makeProvGraph(ctx, [

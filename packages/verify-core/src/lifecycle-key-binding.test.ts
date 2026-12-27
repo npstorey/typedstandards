@@ -145,6 +145,21 @@ test('non-key-derived identifier: a node signed by the target record\'s own key 
   assert.equal(r.status, 'withdrawn');
 });
 
+test('non-key-derived identifier: the two keys are compared in every byte, so one that shares a byte with the record\'s key does not bind', () => {
+  // The first fixed seed whose public key has a byte in common, at one position, with the record's.
+  const recordKey = ed25519.getPublicKey(RECORD_SEED);
+  const seed = Array.from({ length: 254 }, (_u, i) => new Uint8Array(32).fill(i + 1)).find((s) =>
+    ed25519.getPublicKey(s).some((byte, i) => byte === recordKey[i]),
+  );
+  assert.ok(seed, 'one of the fixed seeds gives such a key');
+  assert.notEqual(spkiOf(seed), RECORD_KEY);
+  const node = attestation({ signer: REGISTRY_SIGNER, seed });
+  const r = verifyLifecycleChain([node], CONTENT_NODE_ID, REGISTRY_SIGNER.identifier, { targetPublicKey: RECORD_KEY });
+  assert.equal(r.chain.length, 1);
+  assert.equal(r.chain[0].keyBound, false);
+  assert.equal(r.status, 'active');
+});
+
 test('non-key-derived identifier: another key binds when a declared-url registry lists it under the identifier', () => {
   const w = attestation({ signer: REGISTRY_SIGNER, seed: OTHER_SEED, kid: OTHER_KID });
   const r = verifyLifecycleChain([w], CONTENT_NODE_ID, REGISTRY_SIGNER.identifier, {
