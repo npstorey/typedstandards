@@ -16,7 +16,7 @@
 // signed attestation chain independently in the browser is civic-ai-tools-website#119.
 
 import { computeEnvelopeHash } from './canonicalization.ts';
-import { extractRawPublicKey, verifySignature } from './signature.ts';
+import { evaluateSignature, extractRawPublicKey, type SignatureFailReason } from './signature.ts';
 import { checkSignerIdentity } from './checks.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { verifyKeyTrust } from './trust-registry.ts';
@@ -112,8 +112,10 @@ export interface AttestationVerifyResult {
   nodeId: string;
   /** Recomputed envelope hash equals the stored nodeId. */
   nodeIdMatches: boolean;
-  /** Ed25519ph signature verifies over the recomputed nodeId; null if unsigned. */
+  /** The signature verifies over the recomputed nodeId; null if unsigned. */
   signatureValid: boolean | null;
+  /** Why the signature fails (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
 }
 
 /**
@@ -129,16 +131,16 @@ export function verifyAttestationNode(
 ): AttestationVerifyResult {
   const recomputed = computeEnvelopeHash(node);
   const nodeIdMatches = recomputed === storedNodeId;
-  let signatureValid: boolean | null = null;
-  if (sigEnvelope?.signature && sigEnvelope?.publicKey) {
-    signatureValid = verifySignature(
-      recomputed,
-      sigEnvelope.signature,
-      sigEnvelope.publicKey,
-      sigEnvelope.algorithm,
-    );
+  if (!sigEnvelope?.signature || !sigEnvelope?.publicKey) {
+    return { nodeId: recomputed, nodeIdMatches, signatureValid: null };
   }
-  return { nodeId: recomputed, nodeIdMatches, signatureValid };
+  const { valid, reason } = evaluateSignature(
+    recomputed,
+    sigEnvelope.signature,
+    sigEnvelope.publicKey,
+    sigEnvelope.algorithm,
+  );
+  return { nodeId: recomputed, nodeIdMatches, signatureValid: valid, ...(reason ? { signatureFailReason: reason } : {}) };
 }
 
 /** Envelope-timestamp ascending, ties broken by nodeId lexicographic (§8.10.1). */
@@ -500,6 +502,8 @@ export interface AttestationCheck {
   rule: AttestationAuthorizationRule | null;
   nodeIdMatches: boolean;
   signatureValid: boolean | null;
+  /** Why the signature fails (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
   /** The signing key is bound to the signer the node names (see `status`). */
   keyBound: boolean;
   status: AttestationAuthorizationStatus;
@@ -561,6 +565,7 @@ export function checkAttestationNode(
     rule,
     nodeIdMatches: verdict.nodeIdMatches,
     signatureValid: verdict.signatureValid,
+    ...(verdict.signatureFailReason ? { signatureFailReason: verdict.signatureFailReason } : {}),
     keyBound,
     status,
     missingFields,

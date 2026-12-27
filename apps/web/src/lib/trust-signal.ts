@@ -35,6 +35,7 @@ import type {
   CaptureMethod,
   ContentProfileStatus,
   Rfc3161FailReason,
+  SignatureFailReason,
   SigningKeyIdConsistencyStatus,
   SystemPromptStatus,
 } from '@typedstandards/verify-core';
@@ -200,6 +201,14 @@ export const SIGNATURE_SIGNALS: Record<TriStateKey, TrustSignalDescriptor> = {
     label: 'Not signed',
     detail: 'This package carries no cryptographic signature.',
   },
+};
+
+/** Why #2 failed, in words (spec §8.3.1). Keyed by verify-core's reason. */
+export const SIGNATURE_FAIL_REASON_LABELS: Record<SignatureFailReason, string> = {
+  unsupported_algorithm: 'the algorithm label is neither Ed25519ph nor Ed25519',
+  signature_malformed: 'the signature is not the padded standard base64 of 64 bytes',
+  public_key_malformed: 'the public key is not the padded standard base64 of an Ed25519 key in DER form',
+  signature_mismatch: 'the signature does not match the package hash and the signing key',
 };
 export const resolveSignature = (v: boolean | null): TrustSignalDescriptor =>
   SIGNATURE_SIGNALS[triKey(v)];

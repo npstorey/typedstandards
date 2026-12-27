@@ -2,6 +2,7 @@
 // written only when the command succeeds or `verify` has a verdict to report;
 // diagnostics on stderr; a stated exit code.
 
+import { UnpairedSurrogateError } from '@typedstandards/verify-core';
 import { ATTEST_OPTIONS, attestCommand, type AttestValues } from './attest.ts';
 import { DECLARE_OPTIONS, declareCommand, type DeclareValues } from './declare.ts';
 import { CliError, EXIT, type ExitCode } from './errors.ts';
@@ -96,6 +97,11 @@ export async function run(argv: readonly string[], io: Io): Promise<ExitCode> {
     if (err instanceof CliError) {
       io.stderr(`typedstandards ${name}: ${err.message}\n`);
       return err.code;
+    }
+    // A package with no UTF-8 form has no envelope hash to verify or sign (specification §8.2).
+    if (err instanceof UnpairedSurrogateError) {
+      io.stderr(`typedstandards ${name}: ${err.message}, and it is refused (specification §8.2)\n`);
+      return EXIT.usage;
     }
     // A bug. The message only: a stack trace is not needed to report it.
     io.stderr(`typedstandards ${name}: internal error: ${(err as Error)?.message ?? String(err)}\n`);

@@ -30,7 +30,7 @@
 // independent lifecycle-chain #10 (#119 P3).
 
 import { recomputePackageHash } from './checks.ts';
-import { verifySignature } from './signature.ts';
+import { evaluateSignature, type SignatureFailReason } from './signature.ts';
 import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
 import { type RekorInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
 import { verifyRekorInclusionForRecord } from './rekor-binding.ts';
@@ -205,6 +205,8 @@ export interface VerifyResult {
   /** = recomputedHash (check #13 nodeId). */
   nodeId: string | null;
   signatureValid: boolean | null;
+  /** Why check #2 failed (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
   /** The signing kid, when the signature carries one. */
   kid?: string;
   hasSigning: boolean;
@@ -324,21 +326,27 @@ export async function verifyRecord(
 
   // Step 2 — signature (check #2), dispatching on the stored algorithm (#111).
   let signatureValid: boolean | null = null;
+  let signatureFailReason: SignatureFailReason | undefined;
   let sigPublicKey: string | undefined;
   let sigKid: string | undefined;
   if (input.signatureMalformed) {
     // Present-but-corrupt signature column → invalid (no key handles). Gated on
     // `packageHash` to mirror the route's original parse-inside-hash-check block.
-    if (packageHash) signatureValid = false;
+    if (packageHash) {
+      signatureValid = false;
+      signatureFailReason = 'signature_malformed';
+    }
   } else if (input.signature && packageHash) {
     sigPublicKey = input.signature.publicKey;
     sigKid = input.signature.kid;
-    signatureValid = verifySignature(
+    const verdict = evaluateSignature(
       packageHash,
       input.signature.signature,
       input.signature.publicKey,
       input.signature.algorithm,
     );
+    signatureValid = verdict.valid;
+    signatureFailReason = verdict.reason;
   }
   const hasSigning = !!input.signature || !!input.signatureMalformed;
 
@@ -485,6 +493,7 @@ export async function verifyRecord(
     recomputedHash,
     nodeId: recomputedHash,
     signatureValid,
+    ...(signatureFailReason ? { signatureFailReason } : {}),
     ...(sigKid ? { kid: sigKid } : {}),
     hasSigning,
     rekorVerified,

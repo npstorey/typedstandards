@@ -54,6 +54,7 @@ import {
   toResolvedSignal,
   resolveEnvelopeIntegrity,
   resolveSignature,
+  SIGNATURE_FAIL_REASON_LABELS,
   resolveKeyTrust,
   resolveTimestamp,
   classifyTimestamp,
@@ -1685,6 +1686,9 @@ export function buildCheckRows(
           ...(sig?.publicKey ? { full: sig.publicKey } : {}),
         },
         { label: 'Signs', value: 'the package hash' },
+        ...(result.signatureFailReason
+          ? [{ label: 'Reason', value: `${result.signatureFailReason} — ${SIGNATURE_FAIL_REASON_LABELS[result.signatureFailReason]}` }]
+          : []),
       ]),
     );
   } else {

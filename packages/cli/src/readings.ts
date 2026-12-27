@@ -283,7 +283,7 @@ export function readingsOf(
   const integrity = result.envelopeIntegrity;
   const integrityKey = integrity.status === 'unavailable' ? `unavailable:${integrity.reason ?? 'unfetchable'}` : integrity.status;
   add('#1', 'envelopeIntegrity', integrityKey, ENVELOPE_INTEGRITY[integrityKey as keyof typeof ENVELOPE_INTEGRITY]);
-  add('#2', 'signatureValid', String(result.signatureValid), SIGNATURE[String(result.signatureValid) as keyof typeof SIGNATURE]);
+  add('#2', 'signatureValid', result.signatureFailReason ?? String(result.signatureValid), SIGNATURE[String(result.signatureValid) as keyof typeof SIGNATURE]);
   if (result.contentCanonicalization) {
     add('#3', 'contentCanonicalization', result.contentCanonicalization.status, CONTENT_CANONICALIZATION[result.contentCanonicalization.status]);
   }
@@ -324,7 +324,7 @@ export function readingsOf(
     }
     const verdict = verifyAttestationNode(entry.node, entry.nodeId, entry.signature ?? null);
     add('#10', `${field}.nodeId`, String(verdict.nodeIdMatches), LIFECYCLE_NODE_ID[String(verdict.nodeIdMatches) as 'true' | 'false']);
-    add('#10', `${field}.signature`, String(verdict.signatureValid), LIFECYCLE_SIGNATURE[String(verdict.signatureValid) as keyof typeof SIGNATURE]);
+    add('#10', `${field}.signature`, verdict.signatureFailReason ?? String(verdict.signatureValid), LIFECYCLE_SIGNATURE[String(verdict.signatureValid) as keyof typeof SIGNATURE]);
     // The signer of a lifecycle node (publisher-only), read once the node is intact
     // and signed; the two readings above already speak for one that is not.
     const lifecycleNode = ATTESTATION_AUTHORIZATION_RULES[String(entry.node['type'])] === 'publisher-only';
@@ -363,7 +363,7 @@ export function attestationReadings(check: AttestationCheck, signerIdentifier: s
   const out: Reading[] = [];
   const add = (field: string, status: string, tier: Tier) => out.push({ check: '#10', field: `attestation.${field}`, status, tier });
   add('nodeId', String(check.nodeIdMatches), LIFECYCLE_NODE_ID[String(check.nodeIdMatches) as 'true' | 'false']);
-  add('signature', String(check.signatureValid), LIFECYCLE_SIGNATURE[String(check.signatureValid) as keyof typeof SIGNATURE]);
+  add('signature', check.signatureFailReason ?? String(check.signatureValid), LIFECYCLE_SIGNATURE[String(check.signatureValid) as keyof typeof SIGNATURE]);
   if (!check.nodeIdMatches || check.signatureValid !== true) return out;
   const status = check.status === 'not_checked' && isKeyDerivedIdentifier(signerIdentifier) && !check.keyBound ? 'key_unbound' : check.status;
   add('signer', status, ATTESTATION_AUTHORIZATION[status]);

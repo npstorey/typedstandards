@@ -25,15 +25,34 @@ export const ED25519_SPKI_PREFIX = Uint8Array.from([
 ]);
 const ED25519_SPKI_LENGTH = 44;
 
+const SIGNATURE_LENGTH = 64;
+
+/**
+ * Decode base64 in the form of RFC 4648 §4 (specification §8.3.1): the standard
+ * alphabet, `=` padding, and nothing else, so no white space or line break. Null when
+ * the value is not a string in that form. The spare bits of the last character are not
+ * read: they change no decoded byte, and RFC 4648 §3.5 leaves them to the decoder.
+ * `base64ToBytes`, which other fields use, also reads unpadded and spaced text.
+ */
+function decodeStrictBase64(value: unknown): Uint8Array | null {
+  if (typeof value !== 'string' || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return null;
+  return base64ToBytes(value);
+}
+
 /**
  * Extract the raw 32-byte Ed25519 public key from a base64 SPKI DER encoding.
  * Browser-safe replacement for Node's `crypto.createPublicKey(...).export({jwk})`:
  * the SPKI structure is fixed for Ed25519, so the raw key is the trailing 32
  * bytes once the standard prefix is confirmed. A `verify-core` SPKI-extraction
  * fixture test asserts this returns the identical bytes the old JWK path did.
+ * Throws on a value that is not the RFC 4648 §4 base64 of those 44 bytes
+ * (specification §8.3.1).
  */
 export function extractRawPublicKey(publicKeyB64Der: string): Uint8Array {
-  const der = base64ToBytes(publicKeyB64Der);
+  const der = decodeStrictBase64(publicKeyB64Der);
+  if (der === null) {
+    throw new Error('Unexpected Ed25519 public key encoding; expected padded standard base64 (RFC 4648 §4)');
+  }
   if (der.length !== ED25519_SPKI_LENGTH) {
     throw new Error(
       `Unexpected Ed25519 SPKI length ${der.length}; expected ${ED25519_SPKI_LENGTH}`,
@@ -47,41 +66,78 @@ export function extractRawPublicKey(publicKeyB64Der: string): Uint8Array {
   return der.slice(ED25519_SPKI_LENGTH - 32);
 }
 
+/** Why a signature fails check #2 (specification §8.3.1). */
+export const SIGNATURE_FAIL_REASONS = [
+  /** `algorithm` is present and is neither `Ed25519ph` nor `Ed25519`. */
+  'unsupported_algorithm',
+  /** `signature` is not the RFC 4648 §4 base64 of 64 bytes. */
+  'signature_malformed',
+  /** `publicKey` is not the RFC 4648 §4 base64 of an Ed25519 key's 44-byte DER. */
+  'public_key_malformed',
+  /** Both are well formed, and the signature does not verify. */
+  'signature_mismatch',
+] as const;
+export type SignatureFailReason = (typeof SIGNATURE_FAIL_REASONS)[number];
+
+export interface SignatureVerdict {
+  valid: boolean;
+  /** Present when `valid` is false. */
+  reason?: SignatureFailReason;
+}
+
 /**
- * Verify an evidence signature against the package hash.
+ * Check #2: verify a signature over the package hash, and say why when it fails.
  *
  * The signed message is the UTF-8 bytes of the package hex hash — the same
  * convention used by `signPackage` in `signing.ts`. The signature is verified
- * under the algorithm it was actually created with (`algorithm`):
+ * under the algorithm it was actually created with (`algorithm`), and no other is
+ * tried:
  *   - `Ed25519ph` — the current scheme (SHA-512 prehash, matching what Rekor
- *     validates). The default when no label is given.
+ *     validates). The default when no label is given (`undefined`).
  *   - `Ed25519`  — plain Ed25519, used by pre-switch legacy packages whose
  *     stored signature is labeled `'Ed25519'` (these carry no kid and predate
  *     the Ed25519→Ed25519ph migration).
+ *   - any other value, `null`, the empty string and another letter case included,
+ *     is `unsupported_algorithm`.
  *
  * Dispatching on the stored label (the #111 fix, commit aa784d3) fixes a false
  * negative where a valid plain-Ed25519 signature was checked with Ed25519ph and
- * read as invalid. It does not weaken verification: the label only selects the
- * verifier, the signature math must still hold, so a forgery fails under both.
- * WS2 carries this dispatch forward so the identical false-negative does not
- * reappear off-platform.
+ * read as invalid.
  */
+export function evaluateSignature(
+  packageHash: string,
+  signatureB64: string,
+  publicKeyB64: string,
+  algorithm?: string,
+): SignatureVerdict {
+  if (algorithm !== undefined && algorithm !== 'Ed25519ph' && algorithm !== 'Ed25519') {
+    return { valid: false, reason: 'unsupported_algorithm' };
+  }
+  const sigBytes = decodeStrictBase64(signatureB64);
+  if (sigBytes?.length !== SIGNATURE_LENGTH) return { valid: false, reason: 'signature_malformed' };
+  let pubBytes: Uint8Array;
+  try {
+    pubBytes = extractRawPublicKey(publicKeyB64);
+  } catch {
+    return { valid: false, reason: 'public_key_malformed' };
+  }
+  try {
+    const verifier = algorithm === 'Ed25519' ? ed25519 : ed25519ph;
+    if (verifier.verify(sigBytes, utf8ToBytes(packageHash), pubBytes)) return { valid: true };
+  } catch (err) {
+    console.error('[verify] Signature verification error:', err);
+  }
+  return { valid: false, reason: 'signature_mismatch' };
+}
+
+/** `evaluateSignature`'s verdict alone. */
 export function verifySignature(
   packageHash: string,
   signatureB64: string,
   publicKeyB64: string,
   algorithm?: string,
 ): boolean {
-  try {
-    const pubBytes = extractRawPublicKey(publicKeyB64);
-    const sigBytes = base64ToBytes(signatureB64);
-    const messageBytes = utf8ToBytes(packageHash);
-    const verifier = algorithm === 'Ed25519' ? ed25519 : ed25519ph;
-    return verifier.verify(sigBytes, messageBytes, pubBytes);
-  } catch (err) {
-    console.error('[verify] Signature verification error:', err);
-    return false;
-  }
+  return evaluateSignature(packageHash, signatureB64, publicKeyB64, algorithm).valid;
 }
 
 /**

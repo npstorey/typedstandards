@@ -87,14 +87,14 @@ test('an altered node, a changed nodeId, another node\'s signature and another k
   const n = signed(WITHDRAWS);
   const other = signed(CORROBORATES);
   const nodeId = { check: '#10', field: 'attestation.nodeId', status: 'false' };
-  const signature = { check: '#10', field: 'attestation.signature', status: 'false' };
+  const signature = { check: '#10', field: 'attestation.signature', status: 'signature_mismatch' };
   const cases: Array<[string, unknown, object[]]> = [
     ['an altered field', { ...n, node: { ...n.node, reason: 'another reason' } }, [nodeId, signature]],
     ['an altered target', { ...n, node: { ...n.node, targetNodeId: NODE } }, [nodeId, signature]],
     ['a changed nodeId', { ...n, nodeId: NODE }, [nodeId]],
     ['another node\'s signature', { ...n, signature: { ...n.signature, signature: other.signature.signature } }, [signature]],
     ['another key', { ...n, signature: { ...n.signature, publicKey: other.signature.publicKey } }, [signature]],
-    ['a signature that is not base64', { ...n, signature: { ...n.signature, signature: '%%%' } }, [signature]],
+    ['a signature that is not base64', { ...n, signature: { ...n.signature, signature: '%%%' } }, [{ ...signature, status: 'signature_malformed' }]],
   ];
   for (const [label, input, failures] of cases) {
     const r = await verify(input);
@@ -103,7 +103,7 @@ test('an altered node, a changed nodeId, another node\'s signature and another k
     assert.equal(doc.ok, false, label);
     assert.deepEqual(doc.failures, failures, label);
     assert.ok(doc.notChecked.includes(NOT_CHECKED_AUTHORIZATION), label);
-    assert.match(r.err, /#10 attestation\.(nodeId|signature): false \(alarm\)/, label);
+    assert.match(r.err, /#10 attestation\.(nodeId: false|signature: signature_m(ismatch|alformed)) \(alarm\)/, label);
   }
 });
 
