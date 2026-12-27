@@ -219,7 +219,7 @@ function manualVerify(
       ? verifyContentHash(pkg, contentCanonicalization, packageHash)
       : null;
   const typeResolution = pkg ? resolvePackageType(pkg) : null;
-  const signerIdentity = pkg ? checkSignerIdentity(pkg, signature.kid, registry) : null;
+  const signerIdentity = pkg ? checkSignerIdentity(pkg, signature.kid, registry, signature.publicKey) : null;
   const captureMethodVocab = pkg ? checkCaptureMethodVocab(pkg) : null;
   return {
     hashMatch,
@@ -439,7 +439,8 @@ test('verifyEvidence: a verified RFC 3161 genTime bounds the deprecated-key (#5)
     readFileSync(new URL('./__fixtures__/rfc3161-token-highs.json', import.meta.url), 'utf8'),
   ) as { tokenB64: string; expectedHashHex: string };
   const KID2 = 'platform:dep-key';
-  const PUB = 'placeholder-spki-key'; // verifyKeyTrust matches on (kid, publicKey) equality
+  // RFC 8032 §7.1 TEST 1's published public key.
+  const PUB = rawToSpkiB64(Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', 'hex'));
   const registry = (deprecatedAt: string): TrustRegistry => ({
     keys: [
       { kid: KID2, publicKey: PUB, status: 'deprecated', activatedAt: '2026-01-01T00:00:00.000Z', deprecatedAt, revokedAt: null, signerIdentity: SIGNER },

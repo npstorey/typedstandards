@@ -15,6 +15,7 @@
 // module has no opinion on how a registry was obtained, only on what it means
 // once handed to `verifyKeyTrust`.
 
+import { samePublicKey } from './signature.ts';
 import type { SignerIdentity } from './types.ts';
 
 export type KeyLifecycleStatus = 'active' | 'deprecated' | 'revoked';
@@ -42,7 +43,8 @@ export const KEY_TRUST_STATUSES = [
   'deprecated_valid',      // deprecated key, but package was signed before deprecation
   'deprecated_invalid',    // deprecated key, but package was signed after deprecation
   'revoked',               // revoked key — package is never trusted
-  'unknown_key',           // (kid, publicKey) pair not found in registry
+  'unknown_status',        // listed with a status the specification does not define
+  'unknown_key',           // the registry does not list the key
   'registry_unavailable',  // registry could not be loaded
   'legacy_embedded',       // signed with an embedded key, no registry kid stored
   'self_certified',        // key-derived identifier matches the key; no registry vouches (hub ADR-0030 §3)
@@ -58,8 +60,8 @@ export type KeyTrustStatus = (typeof KEY_TRUST_STATUSES)[number];
  *     `trustRegistryUrlLegacy`). Its verdict about the key stands.
  *   - `bundle` — carried in the bundle (the `?inline=1` form's
  *     `trustRegistry`), or obtained any other way. It may lower a
- *     self-certified signer's status (`revoked`, `deprecated_invalid`) and
- *     never raise it.
+ *     self-certified signer's status (`revoked`, `deprecated_invalid`,
+ *     `unknown_status`) and never raise it.
  * A registry supplied with no stated provenance is treated as `bundle`.
  * Signers whose identifier is not key-derived are unaffected by provenance.
  */
@@ -83,100 +85,106 @@ export interface KeyTrustResult {
 
 /**
  * Build a `KeyTrustResult` for a package whose signature predates the trust
- * registry — i.e. has a valid public key but no `kid`. We accept that the
- * embedded key verified the signature mathematically while making clear in the
- * UI that no registry check was performed.
+ * registry: a pre-v0.1 package whose envelope has a public key and no `kid`, and
+ * whose key no entry lists. The embedded key verified the signature
+ * mathematically, and no registry vouches for it.
  */
 export function legacyEmbeddedKeyTrust(): KeyTrustResult {
   return { status: 'legacy_embedded', verified: false };
 }
 
+/** The statuses an entry can have, the most restrictive first. `unknown_status` stands
+ *  for every value §8.3.3 does not define, an absent one included. */
+const MOST_RESTRICTIVE_FIRST = ['revoked', 'unknown_status', 'deprecated', 'active'] as const;
+type EntryStatus = (typeof MOST_RESTRICTIVE_FIRST)[number];
+
+function entryStatusOf(entry: TrustRegistryKey): EntryStatus {
+  const status: unknown = entry.status;
+  return status === 'active' || status === 'deprecated' || status === 'revoked' ? status : 'unknown_status';
+}
+
+/** An entry's `deprecatedAt` in milliseconds, or null when it is not a date. */
+function deprecationTimeOf(entry: TrustRegistryKey): number | null {
+  const value: unknown = entry.deprecatedAt;
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isNaN(time) ? null : time;
+}
+
+/** Negative when `a` is the more restrictive: by status, then, among `deprecated`
+ *  entries, one with no date before the earliest date. */
+function byRestriction(a: TrustRegistryKey, b: TrustRegistryKey): number {
+  const status = entryStatusOf(a);
+  const rank = MOST_RESTRICTIVE_FIRST.indexOf(status) - MOST_RESTRICTIVE_FIRST.indexOf(entryStatusOf(b));
+  if (rank !== 0 || status !== 'deprecated') return rank;
+  const [x, y] = [deprecationTimeOf(a) ?? -Infinity, deprecationTimeOf(b) ?? -Infinity];
+  return x === y ? 0 : x - y;
+}
+
 /**
- * Verify that a `(kid, publicKey)` pair is trusted by the registry, applying
- * the rotation semantics documented in the P5 plan:
+ * The entries that decide the envelope's key (spec §8.3.3, Lookup): of those that list
+ * it, the most restrictive, and every entry equally so. An entry lists the key when its
+ * `kid` is the envelope's, character for character, and its `publicKey` decodes to the
+ * same bytes. With no `kid`, the key alone is looked up. Empty when none lists it.
+ */
+export function decidingEntries(
+  registry: TrustRegistry,
+  publicKey: string,
+  kid: string | undefined,
+): TrustRegistryKey[] {
+  const listed = registry.keys.filter((k) => (kid === undefined || k.kid === kid) && samePublicKey(k.publicKey, publicKey));
+  const first = [...listed].sort(byRestriction)[0];
+  return first ? listed.filter((k) => byRestriction(k, first) === 0) : [];
+}
+
+/**
+ * What the key document says of a `(kid, publicKey)` pair, or, when the envelope has no
+ * `kid`, of the key alone (spec §8.3.3):
  *   - `active` → trusted.
  *   - `deprecated` → trusted only when `packageIntegratedTime` precedes
  *     `deprecatedAt` (preventive rotation — pre-deprecation signatures remain
  *     valid, signatures after the rotation point do not).
  *   - `revoked` → never trusted (compromise — any signature during the exposure
  *     window is treated as suspect).
- *   - unknown pair → never trusted.
+ *   - a status the specification does not define → never trusted.
+ *   - not listed → never trusted.
+ * When several entries list the key, the most restrictive decides (`decidingEntries`).
  *
  * The registry is passed in rather than fetched here so the caller can cache it
  * and so the function stays pure for unit testing.
  */
 export function verifyKeyTrust(
   publicKey: string,
-  kid: string,
+  kid: string | undefined,
   /** Rekor `integratedTime`, seconds since epoch. `undefined` when the package
    *  has no Rekor entry or when Rekor verification failed. */
   packageIntegratedTime: number | undefined,
   registry: TrustRegistry | undefined,
 ): KeyTrustResult {
-  if (!registry) {
-    return { status: 'registry_unavailable', verified: false, kid };
-  }
+  const named = kid !== undefined ? { kid } : {};
+  if (!registry) return { status: 'registry_unavailable', verified: false, ...named };
 
-  const match = registry.keys.find(
-    (k) => k.kid === kid && k.publicKey === publicKey,
-  );
-  if (!match) {
-    return { status: 'unknown_key', verified: false, kid };
-  }
+  const match = decidingEntries(registry, publicKey, kid)[0];
+  if (!match) return { status: 'unknown_key', verified: false, ...named };
 
-  if (match.status === 'revoked') {
-    return {
-      status: 'revoked',
-      verified: false,
-      kid,
-      activatedAt: match.activatedAt,
-      revokedAt: match.revokedAt,
-    };
-  }
-
-  if (match.status === 'deprecated') {
-    // Without a deprecation timestamp we cannot evaluate the time-bounded rule,
-    // so fail closed.
-    if (!match.deprecatedAt) {
-      return { status: 'deprecated_invalid', verified: false, kid };
+  const found = { kid: match.kid, activatedAt: match.activatedAt };
+  switch (entryStatusOf(match)) {
+    case 'revoked':
+      return { status: 'revoked', verified: false, ...found, revokedAt: match.revokedAt };
+    case 'unknown_status':
+      return { status: 'unknown_status', verified: false, ...found };
+    case 'deprecated': {
+      // Without a deprecation date the time-bounded rule cannot be evaluated, so fail
+      // closed.
+      if (!match.deprecatedAt) return { status: 'deprecated_invalid', verified: false, kid: match.kid };
+      // Without a proven time the package cannot be shown to have been signed before
+      // the deprecation either — fail closed.
+      const deprecatedAt = deprecationTimeOf(match);
+      const before = deprecatedAt !== null && packageIntegratedTime !== undefined && packageIntegratedTime * 1000 < deprecatedAt;
+      return { status: before ? 'deprecated_valid' : 'deprecated_invalid', verified: before, ...found, deprecatedAt: match.deprecatedAt };
     }
-    // Without a Rekor integratedTime we cannot prove the package was signed
-    // before deprecation either — fail closed.
-    if (packageIntegratedTime === undefined) {
-      return {
-        status: 'deprecated_invalid',
-        verified: false,
-        kid,
-        activatedAt: match.activatedAt,
-        deprecatedAt: match.deprecatedAt,
-      };
-    }
-    const deprecationMs = new Date(match.deprecatedAt).getTime();
-    const integratedMs = packageIntegratedTime * 1000;
-    if (integratedMs < deprecationMs) {
-      return {
-        status: 'deprecated_valid',
-        verified: true,
-        kid,
-        activatedAt: match.activatedAt,
-        deprecatedAt: match.deprecatedAt,
-      };
-    }
-    return {
-      status: 'deprecated_invalid',
-      verified: false,
-      kid,
-      activatedAt: match.activatedAt,
-      deprecatedAt: match.deprecatedAt,
-    };
+    case 'active':
+      return { status: 'active', verified: true, ...found };
   }
-
-  return {
-    status: 'active',
-    verified: true,
-    kid,
-    activatedAt: match.activatedAt,
-  };
 }
 
 /**

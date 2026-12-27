@@ -5,24 +5,24 @@
 // in `notes`, which `verify` prints on stderr; the readings are then those of a view that
 // carries no registry.
 //
-// It refuses:
-//   - a signing key listed as `revoked`, whatever the date (§8.3.3);
+// It refuses, with the lookup and the statuses of §8.3.3:
+//   - a signing key it does not list, unless the signer's identifier is derived from the
+//     key, or the signature names no key id and the record is a pre-v0.1 one;
+//   - a signing key listed as `revoked`, whatever the date, or with a status §8.3.3 does
+//     not define;
 //   - a signing key listed as `deprecated` when the record's own signed `createdAt` is
 //     after `deprecatedAt`: it was signed after its creation. With no such proof the
 //     specification does not say which time decides, and the record is not refused;
-//   - an identity other than the record's `signer.identifier` (check #14): in an entry for
-//     the signing key, or, when no entry has that key and the identifier is not a did:key,
-//     in the entries for the key id, which is what check #14 looks up.
-// A status §8.3.3 does not define is not used.
+//   - an identity, in the entry for the signing key, other than the record's
+//     `signer.identifier` (check #14).
 
 import {
   checkSignerIdentity,
-  isKeyDerivedIdentifier,
+  decidingEntries,
+  evaluateKeyTrust,
   validateRegistry,
-  verifyKeyTrust,
   type KeyTrustResult,
   type SignerIdentityCheck,
-  type TrustRegistryKey,
 } from '@typedstandards/verify-core';
 import { isObject, type JsonObject } from './input.ts';
 
@@ -48,64 +48,60 @@ const REGISTRY = 'the trust registry in the file';
 const ANCHORED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const timeOf = (value: unknown): number => (typeof value === 'string' && ANCHORED_TIME.test(value) ? Date.parse(value) : NaN);
 
-/** One entry for the signing key: the refusal it makes, if any, and what to say of it. */
-function readEntry(entry: TrustRegistryKey, record: CarriedRegistryRecord): { refusal?: KeyTrustResult; note: string } {
-  const status: unknown = entry.status;
-  const trust = () =>
-    verifyKeyTrust(entry.publicKey, entry.kid, record.timestampedAt === undefined ? undefined : Math.floor(record.timestampedAt / 1000), { keys: [entry] });
-  if (status === 'revoked') {
-    return { refusal: trust(), note: `${REGISTRY} lists the signing key as revoked, so the record is refused` };
-  }
-  if (status === 'deprecated') {
-    const metadata = record.package['metadata'];
-    const createdAt = isObject(metadata) ? metadata['createdAt'] : undefined;
-    const refusal = trust();
-    if (refusal.status === 'deprecated_invalid' && timeOf(createdAt) > timeOf(entry.deprecatedAt)) {
-      return {
-        refusal,
-        note: `${REGISTRY} lists the signing key as deprecated since ${String(entry.deprecatedAt)}, and the record says it was created after that, at ${String(createdAt)}, so the record is refused`,
-      };
-    }
-    return {
-      note: `${REGISTRY} lists the signing key as deprecated. Nothing here shows that the record was signed after that, so the record is not refused, and the key is not vouched for`,
-    };
-  }
-  if (status === 'active') {
-    return { note: `${REGISTRY} lists the signing key as active. A registry carried in the file cannot vouch for a key, so this adds nothing` };
-  }
-  const given = status === undefined ? 'no status' : `the status ${JSON.stringify(status)}`;
-  return { note: `${REGISTRY} gives the signing key ${given}, which the specification does not define, so it is not used` };
-}
-
 export function readCarriedRegistry(carried: unknown, record: CarriedRegistryRecord): CarriedRegistryReading {
   const registry = validateRegistry(carried);
   if (!registry) return { notes: [`${REGISTRY} is not a list of keys, so it is not used`] };
-  const { kid, publicKey } = record.signature;
-  if (!kid) return { notes: [`the signature names no key id, so ${REGISTRY} is not used`] };
+  const { publicKey } = record.signature;
+  const kid = record.signature.kid || undefined;
 
-  const sameKid = registry.keys.filter((k) => k.kid === kid);
-  const listed = sameKid.filter((k) => k.publicKey === publicKey);
-  const readings = listed.map((entry) => readEntry(entry, record));
-  const notes = readings.map((r) => r.note);
-  if (sameKid.length === 0) {
+  const trust = evaluateKeyTrust({
+    package: record.package,
+    publicKey,
+    ...(kid !== undefined ? { kid } : {}),
+    ...(record.timestampedAt !== undefined ? { signedBeforeTime: Math.floor(record.timestampedAt / 1000) } : {}),
+    registry,
+    registryProvenance: 'bundle',
+  });
+  const entry = decidingEntries(registry, publicKey, kid)[0];
+  const notes: string[] = [];
+  let keyTrust: KeyTrustResult | undefined;
+
+  if (trust.status === 'unknown_key') {
+    keyTrust = trust;
+    notes.push(`${REGISTRY} does not list the signing key, so the record is refused`);
+  } else if (trust.status === 'revoked') {
+    keyTrust = trust;
+    notes.push(`${REGISTRY} lists the signing key as revoked, so the record is refused`);
+  } else if (trust.status === 'unknown_status') {
+    keyTrust = trust;
+    const status: unknown = entry?.status;
+    const given = status === undefined ? 'no status' : `the status ${JSON.stringify(status)}`;
+    notes.push(`${REGISTRY} gives the signing key ${given}, which the specification does not define, so the record is refused`);
+  } else if (!entry) {
     notes.push(`${REGISTRY} does not list the signing key`);
-  } else if (listed.length === 0) {
-    notes.push(`${REGISTRY} lists the key id ${JSON.stringify(kid)} with a different public key, so its status is not used`);
+  } else if (entry.status === 'deprecated') {
+    const metadata = record.package['metadata'];
+    const createdAt = isObject(metadata) ? metadata['createdAt'] : undefined;
+    if (trust.status === 'deprecated_invalid' && timeOf(createdAt) > timeOf(entry.deprecatedAt)) {
+      keyTrust = trust;
+      notes.push(
+        `${REGISTRY} lists the signing key as deprecated since ${String(entry.deprecatedAt)}, and the record says it was created after that, at ${String(createdAt)}, so the record is refused`,
+      );
+    } else {
+      notes.push(
+        `${REGISTRY} lists the signing key as deprecated. Nothing here shows that the record was signed after that, so the record is not refused, and the key is not vouched for`,
+      );
+    }
+  } else {
+    notes.push(`${REGISTRY} lists the signing key as ${entry.status}. A registry carried in the file cannot vouch for a key, so this adds nothing`);
   }
-  const refusals = readings.flatMap((r) => r.refusal ?? []);
-  const keyTrust = refusals.find((r) => r.status === 'revoked') ?? refusals[0];
 
-  const signer = record.package['signer'];
-  const derived = isObject(signer) && isKeyDerivedIdentifier(signer['identifier']);
-  const compared = (listed.length > 0 || derived ? listed : sameKid).map((k) => checkSignerIdentity(record.package, kid, { keys: [k] }, publicKey));
-  const mismatch = compared.find((c) => c.status === 'signer_identity_mismatch');
-  // Several entries for the key id, none with the signing key: one that records the
-  // claimed identity leaves the lookup unsettled, and the record is not refused.
-  const refused = mismatch !== undefined && (listed.length > 0 || !compared.some((c) => c.status === 'ok'));
+  const identity = checkSignerIdentity(record.package, kid, registry, publicKey);
+  const refused = identity.status === 'signer_identity_mismatch';
   if (refused) {
     notes.push(
-      `${REGISTRY} records the identity ${JSON.stringify(mismatch.registered)} for the signing key's id, and the record claims ${JSON.stringify(mismatch.claimed)}, so the record is refused`,
+      `${REGISTRY} records the identity ${JSON.stringify(identity.registered)} for the signing key, and the record claims ${JSON.stringify(identity.claimed)}, so the record is refused`,
     );
   }
-  return { ...(keyTrust ? { keyTrust } : {}), ...(refused ? { signerIdentity: mismatch } : {}), notes: [...new Set(notes)] };
+  return { ...(keyTrust ? { keyTrust } : {}), ...(refused ? { signerIdentity: identity } : {}), notes };
 }

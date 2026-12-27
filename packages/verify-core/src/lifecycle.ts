@@ -16,7 +16,7 @@
 // signed attestation chain independently in the browser is civic-ai-tools-website#119.
 
 import { computeEnvelopeHash } from './canonicalization.ts';
-import { evaluateSignature, extractRawPublicKey, type SignatureFailReason } from './signature.ts';
+import { evaluateSignature, samePublicKey, type SignatureFailReason } from './signature.ts';
 import { checkSignerIdentity } from './checks.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { verifyKeyTrust } from './trust-registry.ts';
@@ -295,16 +295,6 @@ function pickString(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-function sameKey(a: string, b: string): boolean {
-  try {
-    const x = extractRawPublicKey(a);
-    const y = extractRawPublicKey(b);
-    return x.length === y.length && x.every((byte, i) => byte === y[i]);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Whether a lifecycle attestation's signing key is bound to the signer it names.
  *   - A key-derived identifier (`did:key:`) binds by derivation from `publicKey`,
@@ -328,9 +318,9 @@ function isKeyBound(
   if (isKeyDerivedIdentifier(signer.identifier)) {
     return checkSignerIdentity(node, kid, binding.registry, publicKey).status === 'key_derived_match';
   }
-  if (binding.targetPublicKey && sameKey(publicKey, binding.targetPublicKey)) return true;
+  if (binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey)) return true;
   if (!kid || !binding.registry || binding.registryProvenance !== 'declared-url') return false;
-  if (checkSignerIdentity(node, kid, binding.registry).status !== 'ok') return false;
+  if (checkSignerIdentity(node, kid, binding.registry, publicKey).status !== 'ok') return false;
   return verifyKeyTrust(publicKey, kid, undefined, binding.registry).verified;
 }
 

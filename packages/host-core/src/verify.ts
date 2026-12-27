@@ -62,7 +62,7 @@ export interface VerifyOptions {
 // The alarm entries of the verifier's tables, by check.
 const ALARM = {
   contentHash: ['content_hash_mismatch'],
-  keyTrust: ['deprecated_invalid', 'revoked'],
+  keyTrust: ['deprecated_invalid', 'revoked', 'unknown_status', 'unknown_key'],
   signingKeyIdConsistency: ['signingKeyId_mismatch'],
   signerIdentity: ['signer_identity_mismatch', 'key_derived_mismatch'],
   blobRef: ['invalid_ref', 'size_mismatch', 'hash_mismatch'],

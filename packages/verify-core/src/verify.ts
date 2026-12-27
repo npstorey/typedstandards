@@ -35,18 +35,8 @@ import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
 import { type CarriedInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
 import { readRekorInclusion, rekorCheckOf, type RekorCheck } from './rekor-binding.ts';
 import { verifyRfc3161Timestamp, type Rfc3161VerifyResult } from './rfc3161.ts';
-import {
-  verifyKeyTrust,
-  legacyEmbeddedKeyTrust,
-  type KeyTrustResult,
-  type TrustRegistry,
-  type TrustRegistryProvenance,
-} from './trust-registry.ts';
-import {
-  applyKeyDerivedRegistryRule,
-  applySelfCertifiedKeyTrust,
-  compareKeyDerivedIdentifier,
-} from './self-certifying.ts';
+import type { KeyTrustResult, TrustRegistry, TrustRegistryProvenance } from './trust-registry.ts';
+import { evaluateKeyTrust } from './key-trust.ts';
 import {
   resolveContentCanonicalization,
   verifyContentHashWithFetch,
@@ -425,34 +415,18 @@ export async function verifyRecord(
     signedBeforeTime =
       signedBeforeTime === undefined ? genTimeSec : Math.min(signedBeforeTime, genTimeSec);
   }
-  let keyTrust: KeyTrustResult | null = null;
-  if (sigPublicKey && sigKid) {
-    keyTrust = verifyKeyTrust(sigPublicKey, sigKid, signedBeforeTime, deps.registry);
-  } else if (sigPublicKey) {
-    keyTrust = legacyEmbeddedKeyTrust();
-  }
-
-  // Step 4b — the self-certifying signer (hub ADR-0030 §3-§4, rule 3 as
-  // amended at G2; spec v0.1.9 §9.4). Runs only when the package is present,
-  // its `signer.identifier` is key-derived, and the envelope carries a
-  // `publicKey`. For a key-derived identifier, match or mismatch, only a
-  // registry fetched from the declared URL can raise the status; a
-  // bundle-carried or provenance-less one contributes only lowering verdicts.
-  // On a match, rules 2-3 then decide the status (`self_certified` at
-  // `pseudonymous`); on a mismatch (fatal at check #14) the lowering-only rule
-  // applies to the registry-path verdict. A signer whose identifier is not
-  // key-derived is untouched.
-  const pkgSigner = pkg ? pkg['signer'] : undefined;
-  const keyDerived = compareKeyDerivedIdentifier(pkgSigner, sigPublicKey);
-  if (keyTrust && keyDerived) {
-    keyTrust = keyDerived.match
-      ? applySelfCertifiedKeyTrust(
-          keyTrust,
-          (pkgSigner as { bindingTier?: unknown }).bindingTier,
-          deps.registryProvenance,
-        )
-      : applyKeyDerivedRegistryRule(keyTrust, deps.registryProvenance);
-  }
+  // `evaluateKeyTrust` also applies the self-certifying signer's rule (hub ADR-0030
+  // §3-§4, rule 3 as amended at G2; spec v0.1.9 §9.4).
+  const keyTrust: KeyTrustResult | null = sigPublicKey
+    ? evaluateKeyTrust({
+        package: pkg,
+        publicKey: sigPublicKey,
+        ...(sigKid !== undefined ? { kid: sigKid } : {}),
+        ...(signedBeforeTime !== undefined ? { signedBeforeTime } : {}),
+        ...(deps.registry ? { registry: deps.registry } : {}),
+        ...(deps.registryProvenance ? { registryProvenance: deps.registryProvenance } : {}),
+      })
+    : null;
 
   // Step 5 — canonicalization, content-hash, and envelope checks
   // (#3/#4/#6/#12/#14/#15/#16/#17). #4 fetches only for a raw-bytes/v1 BlobRef output.

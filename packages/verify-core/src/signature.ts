@@ -66,6 +66,17 @@ export function extractRawPublicKey(publicKeyB64Der: string): Uint8Array {
   return der.slice(ED25519_SPKI_LENGTH - 32);
 }
 
+/** Whether two base64 SPKI values name the same Ed25519 key, whatever the spelling.
+ *  False when either is not one. */
+export function samePublicKey(a: string, b: string): boolean {
+  try {
+    const [x, y] = [extractRawPublicKey(a), extractRawPublicKey(b)];
+    return x.every((byte, i) => byte === y[i]);
+  } catch {
+    return false;
+  }
+}
+
 /** Why a signature fails check #2 (specification §8.3.1). */
 export const SIGNATURE_FAIL_REASONS = [
   /** `algorithm` is present and is neither `Ed25519ph` nor `Ed25519`. */

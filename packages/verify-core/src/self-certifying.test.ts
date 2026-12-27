@@ -75,12 +75,13 @@ const adr0028Registry = JSON.parse(new TextDecoder().decode(REGISTRY_FIXTURE_BYT
 
 // --- 1. The eighth status ---------------------------------------------------
 
-test('KEY_TRUST_STATUSES has eight values, self_certified last', () => {
+test('KEY_TRUST_STATUSES has nine values, self_certified last', () => {
   assert.deepEqual(KEY_TRUST_STATUSES, [
     'active',
     'deprecated_valid',
     'deprecated_invalid',
     'revoked',
+    'unknown_status',
     'unknown_key',
     'registry_unavailable',
     'legacy_embedded',
@@ -324,9 +325,12 @@ test('G2-B: a registry fetched from the declared URL listing the key active yiel
 
 test('G2-B: a registry that does not list the key changes nothing, from either source', async () => {
   const c = buildCanary({ identifierKey: KEY_A, signingKey: KEY_A });
+  const other = buildCanary({ identifierKey: KEY_A, signingKey: KEY_A, bindingTier: 'platform' });
   for (const provenance of [undefined, 'bundle', 'declared-url'] as const) {
     const r = await verifyCanary(c, adr0028Registry, provenance);
     assert.deepEqual(r.keyTrust, { status: 'self_certified', verified: false, kid: c.kid }, String(provenance));
+    const o = await verifyCanary(other, adr0028Registry, provenance);
+    assert.deepEqual(o.keyTrust, { status: 'registry_unavailable', verified: false, kid: other.kid }, `platform/${String(provenance)}`);
   }
 });
 
@@ -394,6 +398,7 @@ test('rules 2-3 as a table over every registry-path verdict', () => {
     deprecated_valid: { bundle: 'self_certified', declared: 'deprecated_valid' },
     deprecated_invalid: { bundle: 'deprecated_invalid', declared: 'deprecated_invalid' },
     revoked: { bundle: 'revoked', declared: 'revoked' },
+    unknown_status: { bundle: 'unknown_status', declared: 'unknown_status' },
     unknown_key: { bundle: 'self_certified', declared: 'self_certified' },
     registry_unavailable: { bundle: 'self_certified', declared: 'self_certified' },
     legacy_embedded: { bundle: 'self_certified', declared: 'self_certified' },
@@ -407,14 +412,16 @@ test('rules 2-3 as a table over every registry-path verdict', () => {
     // bundle-carried or provenance-less one may only lower, and a raising
     // verdict from it reads as the envelope alone (`registry_unavailable`).
     const otherTier = { ...want, bundle: want.bundle === 'self_certified' ? status : want.bundle };
-    if (status === 'active' || status === 'deprecated_valid') otherTier.bundle = 'registry_unavailable';
+    // `unknown_key`, from any registry, reads as the envelope alone.
+    if (status === 'active' || status === 'deprecated_valid' || status === 'unknown_key') otherTier.bundle = 'registry_unavailable';
     for (const provenance of [undefined, 'bundle'] as const) {
       const o = applySelfCertifiedKeyTrust(b, 'oauth', provenance);
       assert.equal(o.status, otherTier.bundle, `oauth/${provenance}/${status}`);
       if (o.status !== status) assert.deepEqual(o, { status: 'registry_unavailable', verified: false, kid: 'k' });
       else assert.equal(o, b);
     }
-    assert.equal(applySelfCertifiedKeyTrust(b, 'oauth', 'declared-url'), b, status);
+    const declared = applySelfCertifiedKeyTrust(b, 'oauth', 'declared-url');
+    assert.equal(declared.status, status === 'unknown_key' ? 'registry_unavailable' : status, status);
     const out = applySelfCertifiedKeyTrust(b, 'pseudonymous', 'bundle');
     if (out.status === 'self_certified') assert.equal(out.verified, false);
   }

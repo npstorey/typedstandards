@@ -119,7 +119,7 @@ test('rollupVerdict: content-private with a commitment caveat stays calm (Attent
     mkResult({
       hashMatch: false,
       envelopeIntegrity: { status: 'unavailable', reason: 'private' },
-      keyTrust: { status: 'unknown_key' } as VerifyResult['keyTrust'],
+      keyTrust: { status: 'registry_unavailable' } as VerifyResult['keyTrust'],
     }),
   );
   assert.equal(v.tier, 'attention');
@@ -2162,7 +2162,6 @@ const ATTENTION_CASES: { status: string; check: string; over: Partial<VerifyResu
   { status: '#4 unresolved_rule', check: '4', over: { contentHash: { status: 'unresolved_rule' } as VerifyResult['contentHash'] } },
   { status: '#4 contentHash_no_supported_algorithm', check: '4', over: { contentHash: { status: 'contentHash_no_supported_algorithm' } as VerifyResult['contentHash'] } },
   { status: '#4 content_bytes_unavailable', check: '4', over: { contentHash: { status: 'content_bytes_unavailable' } as VerifyResult['contentHash'] } },
-  { status: '#5 unknown_key', check: '5', over: { keyTrust: { status: 'unknown_key', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 registry_unavailable', check: '5', over: { keyTrust: { status: 'registry_unavailable', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 KEY_TRUST_SUPPLIED_REGISTRY', check: '5', over: {}, meta: SUPPLIED_META },
   { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false, rekorCheck: { status: 'unconfirmed', reason: 'log_unavailable' } } },
@@ -2319,8 +2318,8 @@ test('#93 item 3: a re-check that finds the key unlisted or revoked lowers #5, t
   const unlisted = await recheckWith(run, { [LISTED_REGISTRY_URL]: EMPTY_REGISTRY, ...DIRECTORY_ROUTE });
   const u = presentVerification(run.resolved, run.vinput, run.result, unlisted);
   assert.equal(rowOf(u.rows, '5').signal.label, KEY_TRUST_SIGNALS.unknown_key.label);
-  assert.equal(u.verdict.tier, 'attention');
-  assert.notEqual(u.verdict.headline, 'Verified');
+  assert.equal(u.verdict.tier, 'alarm');
+  assert.equal(u.verdict.headline, 'Verification failed');
   assert.equal(u.recognition.status, 'unknown_publisher');
   assert.equal(u.verdict.provenance, recheckedLine(unlisted, '2026-09-21'));
 

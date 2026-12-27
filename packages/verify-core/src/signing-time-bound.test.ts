@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { rekorHashForPackage, verifyRecord, type FetchLike, type TrustRegistry } from './index.ts';
+import { ED25519_SPKI_PREFIX, rekorHashForPackage, verifyRecord, type FetchLike, type TrustRegistry } from './index.ts';
 
 const token = JSON.parse(
   readFileSync(new URL('./__fixtures__/rfc3161-token-highs.json', import.meta.url), 'utf8'),
@@ -32,7 +32,11 @@ const MARCH = seconds('2026-03-01T00:00:00.000Z');
 const TOKEN_DAY = '2026-04-16';
 
 const KID = 'platform:example-key';
-const PUBLIC_KEY = 'placeholder-spki'; // check #5 looks the pair up by equality
+// RFC 8032 §7.1 TEST 1's published public key.
+const PUBLIC_KEY = Buffer.concat([
+  Buffer.from(ED25519_SPKI_PREFIX),
+  Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', 'hex'),
+]).toString('base64');
 
 function registryWith(deprecatedAt: string): TrustRegistry {
   return {

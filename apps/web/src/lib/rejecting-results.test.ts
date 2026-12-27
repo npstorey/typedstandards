@@ -51,3 +51,15 @@ test('check #8: a proof that does not hold for the record fails it; one that is 
   const noLogFields = Object.fromEntries(Object.entries(bundle).filter(([k]) => !k.startsWith('rekor')));
   assert.deepEqual(read(await shown(noLogFields), '8'), { row: undefined, fails: false }, 'no log field');
 });
+
+test('check #5: a key the document does not list, or lists with an undefined status, fails the record', async () => {
+  const bundle = captured('q15-d67b8e');
+  const registry = bundle['trustRegistry'] as { keys: Json[] };
+  const listing = (change: Json) => shown({ ...bundle, trustRegistry: { ...registry, keys: registry.keys.map((k) => ({ ...k, ...change })) } });
+  assert.deepEqual(read(await listing({}), '5'), { row: 'attention', fails: false });
+  assert.deepEqual(read(await listing({ kid: 'platform:another' }), '5'), { row: 'alarm', fails: true }, 'another kid');
+  assert.deepEqual(read(await listing({ status: 'Active' }), '5'), { row: 'alarm', fails: true }, 'an undefined status');
+  assert.deepEqual(read(await listing({ status: 'revoked' }), '5'), { row: 'alarm', fails: true }, 'revoked');
+  assert.deepEqual(read(await shown({ ...bundle, trustRegistry: { ...registry, keys: [] } }), '5'), { row: 'alarm', fails: true }, 'an empty list');
+  assert.deepEqual(read(await shown({ ...bundle, trustRegistry: { keys: 'none' } }), '5'), { row: 'attention', fails: false }, 'not a list of keys');
+});

@@ -27,7 +27,7 @@ import {
   type BlobFetchOptions,
 } from './blob-ref.ts';
 import type { CaptureMethod, FetchLike, SignerIdentity } from './types.ts';
-import type { TrustRegistry } from './trust-registry.ts';
+import { decidingEntries, type TrustRegistry } from './trust-registry.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { compareKeyDerivedIdentifier } from './self-certifying.ts';
 
@@ -571,16 +571,20 @@ export function checkSignerIdentity(
   pkg: Record<string, unknown>,
   kid: string | undefined,
   registry: TrustRegistry | undefined,
-  /** The signature envelope's base64 SPKI `publicKey`. Read only when the
-   *  signer's identifier is key-derived. */
+  /** The signature envelope's base64 SPKI `publicKey`. Without it no entry is found. */
   publicKey?: string,
 ): SignerIdentityCheck {
   const signer = pkg['signer'] as SignerIdentity | undefined;
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') {
     return { status: 'no_signer' };
   }
-  const entry = kid && registry ? registry.keys.find((k) => k.kid === kid) : undefined;
-  const registered = entry?.signerIdentity?.identifier;
+  // The entry check #5 found, which looks up no key-derived signer without a `kid`.
+  // Entries equally restrictive that record several identities
+  // record no one identity for the key, so any that is not the claimed one is reported.
+  const identities = (registry && publicKey && (kid || !isKeyDerivedIdentifier(signer.identifier)) ? decidingEntries(registry, publicKey, kid || undefined) : [])
+    .map((entry) => entry.signerIdentity?.identifier)
+    .filter((identifier) => !!identifier);
+  const registered = identities.find((identifier) => identifier !== signer.identifier) ?? identities[0];
 
   if (isKeyDerivedIdentifier(signer.identifier)) {
     const comparison = compareKeyDerivedIdentifier(signer, publicKey);

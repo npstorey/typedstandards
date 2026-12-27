@@ -21,6 +21,7 @@ export * from './attestation.ts';
 export * from './blob-ref.ts';
 export * from './signature.ts';
 export * from './trust-registry.ts';
+export * from './key-trust.ts';
 export {
   deriveKeyDerivedIdentifier,
   isKeyDerivedIdentifier,

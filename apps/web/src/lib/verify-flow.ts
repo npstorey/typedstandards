@@ -29,7 +29,7 @@ import {
   verifyRecord,
   validateRegistry,
   verifyLifecycleChain,
-  verifyKeyTrust,
+  evaluateKeyTrust,
   legacyEmbeddedKeyTrust,
   parseInclusionProof,
   isKeyDerivedIdentifier,
@@ -1208,6 +1208,7 @@ const REGISTRY_BACKED_STATUSES = new Set<KeyTrustStatus>([
   'deprecated_valid',
   'deprecated_invalid',
   'revoked',
+  'unknown_status',
   'unknown_key',
 ]);
 
@@ -1295,8 +1296,7 @@ export interface KeyTrustRecheck {
  * revoked key does.
  *
  * `input` is the verify-core input the verdict was computed from. Under a
- * key-derived signer (hub ADR-0030 §3-§4) the check is re-run through
- * `verifyRecord` with the live registry, so the key-derived rule applies, and the
+ * key-derived signer (hub ADR-0030 §3-§4) the key-derived rule applies, and the
  * registry counts as declared only when the URL is `https:`; from any other URL
  * it can lower the status, never raise it. Every other signer is re-checked only
  * against an `https:` URL: any other URL is part of the record, so it could only
@@ -1333,11 +1333,17 @@ export async function recheckKeyTrustLive(
   });
   const publicKey = commitment.signature?.publicKey;
   const kid = result.kid;
-  const live: KeyTrustResult = keyDerived
-    ? (rerun.keyTrust ?? legacyEmbeddedKeyTrust())
-    : publicKey && kid
-      ? verifyKeyTrust(publicKey, kid, signedBeforeTimeOf(result), liveRegistry)
-      : legacyEmbeddedKeyTrust();
+  const signedBeforeTime = signedBeforeTimeOf(result);
+  const live: KeyTrustResult = publicKey
+    ? evaluateKeyTrust({
+        package: input.package ?? null,
+        publicKey,
+        ...(kid ? { kid } : {}),
+        ...(signedBeforeTime !== undefined ? { signedBeforeTime } : {}),
+        registry: liveRegistry,
+        registryProvenance: provenance,
+      })
+    : legacyEmbeddedKeyTrust();
   const generatedAt = registryGeneratedAt(liveRegistry);
   return {
     status: live.status,
@@ -2001,7 +2007,9 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
     // Hub ADR-0030 §3: the identifier does not name the key that signed — fatal.
     result.signerIdentity?.status === 'key_derived_mismatch' ||
     result.keyTrust?.status === 'revoked' ||
-    result.keyTrust?.status === 'deprecated_invalid';
+    result.keyTrust?.status === 'deprecated_invalid' ||
+    result.keyTrust?.status === 'unknown_status' ||
+    result.keyTrust?.status === 'unknown_key';
 
   if (alarm) {
     return {

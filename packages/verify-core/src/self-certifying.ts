@@ -11,7 +11,7 @@ const SELF_CERTIFYING_TIER = 'pseudonymous';
 
 /** Verdicts that say the key must not be trusted for this signature. A
  *  bundle-carried registry may report these about a self-certified signer. */
-const LOWERING_STATUSES: ReadonlySet<string> = new Set(['revoked', 'deprecated_invalid']);
+const LOWERING_STATUSES: ReadonlySet<string> = new Set(['revoked', 'deprecated_invalid', 'unknown_status']);
 
 /** Verdicts that mean no registry listed the envelope's `(kid, publicKey)`. */
 const UNLISTED_STATUSES: ReadonlySet<string> = new Set([
@@ -59,14 +59,23 @@ export function compareKeyDerivedIdentifier(
  * bundle-carried or provenance-less registry; that verdict is ignored and the
  * status is what the envelope alone yields with no registry supplied
  * (`registry_unavailable` with a `kid`, `legacy_embedded` without),
- * `verified: false`. Lowering and unlisted verdicts pass through.
+ * `verified: false`. `unknown_key`, from any registry, reads the same way.
+ * Lowering verdicts and the other unlisted ones pass through.
  */
 export function applyKeyDerivedRegistryRule(
   base: KeyTrustResult,
   provenance: TrustRegistryProvenance | undefined,
 ): KeyTrustResult {
+  // `unknown_key` says that the signer should have been listed, which holds for no
+  // key-derived identifier: a registry that does not list the key changes nothing.
+  if (base.status === 'unknown_key') return envelopeAlone(base);
   if (provenance === 'declared-url') return base;
   if (UNLISTED_STATUSES.has(base.status) || LOWERING_STATUSES.has(base.status)) return base;
+  return envelopeAlone(base);
+}
+
+/** What the envelope yields with no registry supplied. */
+function envelopeAlone(base: KeyTrustResult): KeyTrustResult {
   return base.kid !== undefined
     ? { status: 'registry_unavailable', verified: false, kid: base.kid }
     : { status: 'legacy_embedded', verified: false };
@@ -81,7 +90,8 @@ export function applyKeyDerivedRegistryRule(
  *   - A registry from the declared `trustRegistryUrl` that lists the
  *     envelope's `(kid, publicKey)` decides: its verdict stands.
  *   - Any other registry (bundle-carried, or no stated provenance)
- *     contributes only a lowering verdict (`revoked`, `deprecated_invalid`).
+ *     contributes only a lowering verdict (`revoked`, `deprecated_invalid`,
+ *     `unknown_status`).
  *     A raising one (`active`, `deprecated_valid`) is ignored.
  *   - With no registry listing the key, or a raising verdict ignored, the
  *     status is `self_certified` at `pseudonymous`; at any other tier it is
@@ -100,8 +110,6 @@ export function applySelfCertifiedKeyTrust(
     return base;
   }
   if (bindingTier !== SELF_CERTIFYING_TIER) {
-    // Unlisted: the registry path's own verdict is unchanged. Listed with a
-    // raising verdict from a registry that may not raise: the envelope alone.
     return applyKeyDerivedRegistryRule(base, provenance);
   }
   return {

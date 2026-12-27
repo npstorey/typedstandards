@@ -315,11 +315,17 @@ export const KEY_TRUST_SIGNALS: Record<KeyTrustStatus, TrustSignalDescriptor> = 
     label: 'Signed with a revoked key',
     detail: 'The signing key has been revoked — this package is not trusted.',
   },
+  unknown_status: {
+    tier: 'alarm',
+    label: 'Signing key listed with an undefined status',
+    detail:
+      'The trust registry lists the signing key with a status other than active, deprecated or revoked — this package is not trusted.',
+  },
   unknown_key: {
-    tier: 'attention',
+    tier: 'alarm',
     label: 'Signing key not in the trust registry',
     detail:
-      'The signing key is not listed in the publisher’s trust registry, so it cannot vouch for it.',
+      'The trust registry does not list the signing key — this package is not trusted.',
   },
   registry_unavailable: {
     tier: 'attention',
