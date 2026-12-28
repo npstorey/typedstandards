@@ -571,8 +571,9 @@ export function checkSignerIdentity(
   pkg: Record<string, unknown>,
   kid: string | undefined,
   registry: TrustRegistry | undefined,
-  /** The signature envelope's base64 SPKI `publicKey`. Without it no entry is found. */
-  publicKey?: string,
+  /** The signature envelope's base64 SPKI `publicKey`. With `undefined` no entry is
+   *  found; the argument is required, so a caller states that it has none. */
+  publicKey: string | undefined,
 ): SignerIdentityCheck {
   const signer = pkg['signer'] as SignerIdentity | undefined;
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') {

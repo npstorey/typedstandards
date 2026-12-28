@@ -13,6 +13,9 @@ in).
   result that reject the node, in the order of their numbers, each with its field and status; the list is
   empty when none does. Results found while a file is read (the table's `before #1`) are not in a result, so
   the function does not list them.
+- **`checkSignerIdentity` requires its fourth argument**, `publicKey: string | undefined`. No registry entry is
+  found without the envelope's key, so a caller that has none now passes `undefined`. What it returns is
+  unchanged.
 - `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
   verify, as `REKOR_REASON_STATUS` does for check #8.
 
