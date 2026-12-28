@@ -77,6 +77,7 @@ import {
   BLOB_REFS_NOT_CHECKED_OFFLINE,
   CONTENT_FILE_NOT_CHECKED_OFFLINE,
   KEY_TRUST_BUNDLE_REGISTRY_NOT_USED,
+  KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH,
   KEY_TRUST_SUPPLIED_REGISTRY,
   SIGNER_IDENTITY_SUPPLIED_REGISTRY,
   LIFECYCLE_STATE_SIGNALS,
@@ -1415,8 +1416,8 @@ export function canRecheckKeyTrust(meta: RegistryMeta, result: VerifyResult): bo
  * Whether verify-core set aside the registry carried in the bundle (#97): the signer's
  * identifier is derived from its key and matches it (#14 `key_derived_match`), a valid
  * registry came with the bundle, and #5 reads `registry_unavailable` — a bundle
- * registry cannot raise such a signer's key status (hub ADR-0030 §4 rule 3), so no
- * status was established. Read from the result, so the offer needs nothing else. A
+ * registry cannot raise such a signer's key status (hub ADR-0030 §4 rule 3), or it does
+ * not list the key, so no status was established. Read from the result, so the offer needs nothing else. A
  * key-derived identifier that does not match its key fails the package at #14, and
  * no re-check is offered for it.
  */
@@ -1451,8 +1452,9 @@ export interface CheckSignal {
  * the headline reads the signature itself.
  *
  * `keyDerived` is whether the signer's identifier is key-derived. It chooses #5's
- * descriptor, not its tier: the one it adds, KEY_TRUST_BUNDLE_REGISTRY_NOT_USED,
- * has the tier of the `registry_unavailable` it replaces. `offline` (a fully offline
+ * descriptor, not its tier: the two it adds, KEY_TRUST_BUNDLE_REGISTRY_NOT_USED and
+ * KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH, have the tier of the `registry_unavailable`
+ * they replace. `offline` (a fully offline
  * run, #105) likewise chooses #4's and #9's descriptors for a file that was not
  * requested, at the tier of one that could not be fetched.
  */
@@ -1479,16 +1481,18 @@ export function checkSignalsOf(
     );
   }
 
-  // #5: under a key-derived signer, a bundle registry verify-core set aside is said
-  // so; for every other signer, a status only a supplied registry confirmed reads as
+  // #5: under a key-derived signer, a registry that was read and established no status
+  // is said so; for every other signer, a status only a supplied registry confirmed reads as
   // supplied (#78).
   const keyTrust = result.keyTrust;
   add(
     '5',
     'Key trust',
     keyTrust && keyDerived
-      ? keyTrust.status === 'registry_unavailable' && registryMeta?.kind === 'inline' && registryMeta.available
-        ? KEY_TRUST_BUNDLE_REGISTRY_NOT_USED
+      ? keyTrust.status === 'registry_unavailable' && registryMeta?.available
+        ? registryMeta.kind === 'inline'
+          ? KEY_TRUST_BUNDLE_REGISTRY_NOT_USED
+          : KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH
         : resolveKeyTrust(keyTrust)
       : keyTrust && confirmedOnlyBySuppliedRegistry(keyTrust, registryMeta)
         ? KEY_TRUST_SUPPLIED_REGISTRY

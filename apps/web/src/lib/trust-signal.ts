@@ -357,18 +357,29 @@ export const KEY_TRUST_SIGNALS: Record<KeyTrustStatus, TrustSignalDescriptor> = 
 
 /**
  * #5 under a key-derived signer identifier (hub ADR-0030 §4 rule 3, as amended
- * at G2): a registry carried in the bundle listed the key with a verdict that
- * would raise the status, and verify-core set that verdict aside, returning
- * `registry_unavailable`. That status's own sentence ("could not be loaded")
- * under-describes this case, so the site renders this descriptor in its place
- * when it knows both facts: the identifier is key-derived and the registry was
- * read from the bundle. Same tier as `registry_unavailable`; no new status.
+ * at G2) when verify-core returns `registry_unavailable` and a registry was read
+ * from the bundle: it listed the key with a verdict that would raise the status,
+ * which verify-core set aside, or it did not list the key. That status's own sentence
+ * ("could not be loaded") does not describe either case, so the site renders this
+ * descriptor in its place. Same tier as `registry_unavailable`; no new status.
  */
 export const KEY_TRUST_BUNDLE_REGISTRY_NOT_USED: TrustSignalDescriptor = {
   tier: 'attention',
   label: 'Key status not established — the bundle’s registry was not used',
   detail:
-    'A trust registry came with this bundle and lists the signing key, but a registry carried in the bundle cannot raise the key status of a signer whose identifier is derived from its key. Only a registry fetched from the URL the record declares can. The key status was not established.',
+    'A trust registry came with this bundle, but a registry carried in the bundle cannot raise the key status of a signer whose identifier is derived from its key. Only a registry fetched from the URL the record declares can. The key status was not established.',
+};
+
+/**
+ * The same, for a registry that was fetched: it does not list the key, or it was
+ * read from a URL that is not https:, which can raise no status. Same tier as
+ * `registry_unavailable`; no new status.
+ */
+export const KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Key status not established by the trust registry',
+  detail:
+    'The trust registry was read, but it does not list the signing key, or it was not read from an https: address. The signer’s identifier is derived from its key, so this is not a failure. The key status was not established.',
 };
 
 /**

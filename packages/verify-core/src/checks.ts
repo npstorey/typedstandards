@@ -558,7 +558,7 @@ export interface SignerIdentityCheck {
  * `bindingTier` and whatever the registry's source:
  *   - the identifier derived from `publicKey` differs → `key_derived_mismatch`,
  *     fatal, carrying `claimed` and `derived`;
- *   - it matches, and a registry entry for the `kid` records a different
+ *   - it matches, and the entry check #5 found for the key records a different
  *     identifier → `signer_identity_mismatch`, fatal (a contradiction only
  *     lowers, so any registry may report it);
  *   - it matches otherwise → `key_derived_match`.
@@ -578,10 +578,9 @@ export function checkSignerIdentity(
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') {
     return { status: 'no_signer' };
   }
-  // The entry check #5 found, which looks up no key-derived signer without a `kid`.
-  // Entries equally restrictive that record several identities
+  // The entry check #5 found. Entries equally restrictive that record several identities
   // record no one identity for the key, so any that is not the claimed one is reported.
-  const identities = (registry && publicKey && (kid || !isKeyDerivedIdentifier(signer.identifier)) ? decidingEntries(registry, publicKey, kid || undefined) : [])
+  const identities = (registry && publicKey ? decidingEntries(registry, publicKey, kid || undefined) : [])
     .map((entry) => entry.signerIdentity?.identifier)
     .filter((identifier) => !!identifier);
   const registered = identities.find((identifier) => identifier !== signer.identifier) ?? identities[0];

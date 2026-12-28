@@ -13,6 +13,7 @@ import {
   computeContentHashSha256,
   computeEnvelopeHash,
   deriveKeyDerivedIdentifier,
+  evaluateKeyTrust,
   verifyLifecycleChain,
   verifyRecord,
   type FetchLike,
@@ -186,7 +187,91 @@ test('a signer whose identifier is derived from its key: unknown_status lowers, 
     }
     assert.equal(await statusOf({ kid: KID, signer: selfCertified, provenance, registry: documentOf() }), 'self_certified', provenance);
     assert.equal(await statusOf({ kid: KID, signer: otherTier, provenance, registry: documentOf() }), 'registry_unavailable', provenance);
-    assert.equal(await statusOf({ signer: otherTier, provenance, registry: documentOf() }), 'legacy_embedded', provenance);
+    assert.equal(await statusOf({ signer: otherTier, provenance, registry: documentOf() }), 'registry_unavailable', provenance);
+  }
+});
+
+// --- a key-derived signer and an envelope with no `kid` ---------------------
+
+const DERIVED = { bindingTier: 'pseudonymous', identifier: deriveKeyDerivedIdentifier(PUBLIC_KEY), displayName: 'A key' };
+const DERIVED_FROM_ANOTHER = { ...DERIVED, identifier: deriveKeyDerivedIdentifier(spkiOf(OTHER_SEED)) };
+const DEPRECATION = '2026-06-01T00:00:00.000Z';
+const BEFORE_IT = Date.parse('2026-05-01T00:00:00.000Z');
+
+/** What each entry gives from the declared address; a bundle's counts only when `lowers`. */
+const ENTRIES: Array<{ what: string; change: Json; signedBefore?: number; gives: string; lowers: boolean }> = [
+  { what: 'revoked', change: { status: 'revoked' }, gives: 'revoked', lowers: true },
+  { what: 'deprecated, no proved time', change: { status: 'deprecated', deprecatedAt: DEPRECATION }, gives: 'deprecated_invalid', lowers: true },
+  { what: 'deprecated, a proved time before it', change: { status: 'deprecated', deprecatedAt: DEPRECATION }, signedBefore: BEFORE_IT, gives: 'deprecated_valid', lowers: false },
+  { what: 'an undefined status', change: { status: 'retired' }, gives: 'unknown_status', lowers: true },
+  { what: 'active', change: {}, gives: 'active', lowers: false },
+];
+
+/** The signers, and what the envelope alone gives each: for a v0.1 package, and before it. */
+const DERIVED_SIGNERS: Array<{ who: string; signer: Json; alone: [string, string] }> = [
+  { who: 'pseudonymous', signer: DERIVED, alone: ['self_certified', 'self_certified'] },
+  { who: 'a higher tier', signer: { ...DERIVED, bindingTier: 'platform' }, alone: ['registry_unavailable', 'legacy_embedded'] },
+  { who: 'pseudonymous, another key', signer: DERIVED_FROM_ANOTHER, alone: ['registry_unavailable', 'legacy_embedded'] },
+  { who: 'a higher tier, another key', signer: { ...DERIVED_FROM_ANOTHER, bindingTier: 'platform' }, alone: ['registry_unavailable', 'legacy_embedded'] },
+];
+
+for (const { who, signer, alone } of DERIVED_SIGNERS) {
+  for (const [form, preV01] of [['v0.1', false], ['pre-v0.1', true]] as const) {
+    const pkg = nodeOf(signer, {}, preV01);
+    const envelopeAlone = { status: alone[preV01 ? 1 : 0], verified: false };
+
+    test(`a key-derived signer with no kid (${who}, ${form}): a listed key takes the status its entry gives`, () => {
+      for (const { what, change, signedBefore, gives, lowers } of ENTRIES) {
+        const registry = documentOf(entry({ kid: 'platform:example:any', ...change }));
+        const read = (registryProvenance?: TrustRegistryProvenance) =>
+          evaluateKeyTrust({ package: pkg, publicKey: PUBLIC_KEY, registry, ...(signedBefore !== undefined ? { signedBefore } : {}), ...(registryProvenance ? { registryProvenance } : {}) });
+        const declared = read('declared-url');
+        assert.deepEqual([declared.status, declared.verified], [gives, gives === 'active' || gives === 'deprecated_valid'], what);
+        for (const provenance of ['bundle', undefined] as const) {
+          // An answer that is not used leaves what the envelope alone gives, with no `kid`.
+          if (lowers) assert.equal(read(provenance).status, gives, `${what}, ${provenance}`);
+          else assert.deepEqual(read(provenance), envelopeAlone, `${what}, ${provenance}`);
+        }
+      }
+    });
+
+    test(`a key-derived signer with no kid (${who}, ${form}): an unlisted key, and no document`, () => {
+      const unlisted = documentOf(entry({ publicKey: spkiOf(OTHER_SEED), status: 'revoked' }));
+      for (const registry of [documentOf(), unlisted, undefined]) {
+        for (const registryProvenance of ['declared-url', 'bundle'] as const) {
+          assert.deepEqual(evaluateKeyTrust({ package: pkg, publicKey: PUBLIC_KEY, ...(registry ? { registry, registryProvenance } : {}) }), envelopeAlone);
+        }
+      }
+    });
+  }
+}
+
+test('a key-derived signer with no kid: verifyRecord reads the entry, and check #14 the identity in it', async () => {
+  const listed = (change: Json = {}) => documentOf(entry({ kid: 'platform:example:any', signerIdentity: DERIVED, ...change }));
+  for (const provenance of ['declared-url', 'bundle'] as const) {
+    const revoked = await check({ signer: DERIVED, provenance, registry: listed({ status: 'revoked' }) });
+    assert.equal(revoked.keyTrust?.status, 'revoked', provenance);
+    assert.equal(revoked.signerIdentity?.status, 'key_derived_match', provenance);
+
+    const own = await check({ signer: DERIVED, provenance, registry: listed() });
+    assert.equal(own.keyTrust?.status, provenance === 'bundle' ? 'self_certified' : 'active');
+    assert.deepEqual(own.signerIdentity, { status: 'key_derived_match', claimed: DERIVED.identifier, derived: DERIVED.identifier, registered: DERIVED.identifier });
+
+    const other = await check({ signer: DERIVED, provenance, registry: listed({ signerIdentity: OTHER_SIGNER }) });
+    assert.deepEqual(other.signerIdentity, { status: 'signer_identity_mismatch', claimed: DERIVED.identifier, registered: OTHER_SIGNER.identifier });
+  }
+});
+
+test('an attestation by a key-derived signer with no kid is bound by derivation, whatever a document lists', () => {
+  const target = 'e'.repeat(64);
+  const node = nodeOf(DERIVED, { type: ATTESTATION_WITHDRAWS, targetNodeId: target, reason: 'a stated reason', output: undefined });
+  delete node['output'];
+  const nodeId = computeEnvelopeHash(node);
+  for (const registry of [undefined, documentOf(), documentOf(entry()), documentOf(entry({ signerIdentity: OTHER_SIGNER, status: 'revoked' }))]) {
+    for (const registryProvenance of ['declared-url', 'bundle'] as const) {
+      const r = verifyLifecycleChain([{ node, nodeId, signature: sign(nodeId) }], target, DERIVED.identifier, { ...(registry ? { registry, registryProvenance } : {}) });
+      assert.equal(r.status, 'withdrawn');
+    }
   }
 });
 

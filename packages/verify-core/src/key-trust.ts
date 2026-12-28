@@ -10,7 +10,7 @@ import {
   type TrustRegistry,
   type TrustRegistryProvenance,
 } from './trust-registry.ts';
-import { applyKeyDerivedRegistryRule, applySelfCertifiedKeyTrust, compareKeyDerivedIdentifier } from './self-certifying.ts';
+import { SELF_CERTIFYING_TIER, compareKeyDerivedIdentifier, keyDerivedKeyTrust } from './self-certifying.ts';
 
 export interface KeyTrustInput {
   /** The package, or null when its content is not at hand. */
@@ -40,23 +40,32 @@ const isV01 = (pkg: Record<string, unknown>): boolean => {
  *   - An envelope with no `kid` is looked up by the key alone. When no entry lists it,
  *     or there is no document, a pre-v0.1 package reads `legacy_embedded`, and so does a
  *     package that is not at hand, whose form is not known.
- *   - A signer whose identifier is derived from its key follows hub ADR-0030 §4, and with
- *     no `kid` is not looked up.
+ *   - A signer whose identifier is derived from its key is looked up in the same way, and
+ *     hub ADR-0030 §4 says which answers count (`keyDerivedKeyTrust`). When none does, a
+ *     match at `pseudonymous` reads `self_certified`. Any other reads what the envelope
+ *     gives with no document: `legacy_embedded` for a pre-v0.1 package with no `kid`,
+ *     `registry_unavailable` otherwise.
  */
 export function evaluateKeyTrust(input: KeyTrustInput): KeyTrustResult {
   const { package: pkg, publicKey, signedBefore, registry, registryProvenance } = input;
   const kid = input.kid || undefined;
   const signer = pkg ? pkg['signer'] : undefined;
   const keyDerived = compareKeyDerivedIdentifier(signer, publicKey);
+  const trust = keyTrustAt(publicKey, kid, signedBefore, registry);
+  const predatesRegistry = kid === undefined && !(pkg && isV01(pkg));
 
   if (keyDerived) {
-    const base = kid !== undefined ? keyTrustAt(publicKey, kid, signedBefore, registry) : legacyEmbeddedKeyTrust();
-    return keyDerived.match
-      ? applySelfCertifiedKeyTrust(base, (signer as { bindingTier?: unknown }).bindingTier, registryProvenance)
-      : applyKeyDerivedRegistryRule(base, registryProvenance);
+    const selfCertified = keyDerived.match && (signer as { bindingTier?: unknown }).bindingTier === SELF_CERTIFYING_TIER;
+    // `kid` is the envelope's. The one in an entry found by the key is not reported here.
+    const named = kid !== undefined ? { kid } : {};
+    const envelopeAlone: KeyTrustResult = selfCertified
+      ? { status: 'self_certified', verified: false, ...named }
+      : predatesRegistry
+        ? legacyEmbeddedKeyTrust()
+        : { status: 'registry_unavailable', verified: false, ...named };
+    return keyDerivedKeyTrust(trust, registryProvenance, envelopeAlone);
   }
 
-  const trust = keyTrustAt(publicKey, kid, signedBefore, registry);
   const notListed = trust.status === 'unknown_key' || trust.status === 'registry_unavailable';
-  return kid === undefined && notListed && !(pkg && isV01(pkg)) ? legacyEmbeddedKeyTrust() : trust;
+  return predatesRegistry && notListed ? legacyEmbeddedKeyTrust() : trust;
 }

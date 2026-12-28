@@ -1,5 +1,5 @@
 // The self-certifying signer's key-trust rule (hub ADR-0030 §3, §4) —
-// browser-safe. Internal to verify-core: `verifyRecord` applies it; the
+// browser-safe. Internal to verify-core: `evaluateKeyTrust` applies it; the
 // package entry point does not re-export it.
 
 import type { SignerIdentity } from './types.ts';
@@ -7,18 +7,11 @@ import type { KeyTrustResult, TrustRegistryProvenance } from './trust-registry.t
 import { deriveKeyDerivedIdentifier, isKeyDerivedIdentifier } from './did-key.ts';
 
 /** The one `bindingTier` under which a derived match is `self_certified`. */
-const SELF_CERTIFYING_TIER = 'pseudonymous';
+export const SELF_CERTIFYING_TIER = 'pseudonymous';
 
 /** Verdicts that say the key must not be trusted for this signature. A
- *  bundle-carried registry may report these about a self-certified signer. */
+ *  bundle-carried registry may report these about a key-derived signer. */
 const LOWERING_STATUSES: ReadonlySet<string> = new Set(['revoked', 'deprecated_invalid', 'unknown_status']);
-
-/** Verdicts that mean no registry listed the envelope's `(kid, publicKey)`. */
-const UNLISTED_STATUSES: ReadonlySet<string> = new Set([
-  'registry_unavailable',
-  'unknown_key',
-  'legacy_embedded',
-]);
 
 /** The outcome of comparing a key-derived `signer.identifier` with the
  *  identifier derived from the envelope's `publicKey` (ADR-0030 §2). */
@@ -51,70 +44,28 @@ export function compareKeyDerivedIdentifier(
   return { claimed, derived, match: derived === claimed };
 }
 
-/**
- * G2-B for a key-derived identifier, whether or not it matched its envelope
- * key (ADR-0030 §4 rule 3 as amended; spec v0.1.9 §9.4): only a registry
- * fetched from the declared `trustRegistryUrl` can raise the status. Returns
- * `base` unless it is a raising verdict (`active`, `deprecated_valid`) from a
- * bundle-carried or provenance-less registry; that verdict is ignored and the
- * status is what the envelope alone yields with no registry supplied
- * (`registry_unavailable` with a `kid`, `legacy_embedded` without),
- * `verified: false`. `unknown_key`, from any registry, reads the same way.
- * Lowering verdicts and the other unlisted ones pass through.
- */
-export function applyKeyDerivedRegistryRule(
-  base: KeyTrustResult,
-  provenance: TrustRegistryProvenance | undefined,
-): KeyTrustResult {
-  // `unknown_key` says that the signer should have been listed, which holds for no
-  // key-derived identifier: a registry that does not list the key changes nothing.
-  if (base.status === 'unknown_key') return envelopeAlone(base);
-  if (provenance === 'declared-url') return base;
-  if (UNLISTED_STATUSES.has(base.status) || LOWERING_STATUSES.has(base.status)) return base;
-  return envelopeAlone(base);
-}
-
-/** What the envelope yields with no registry supplied. */
-function envelopeAlone(base: KeyTrustResult): KeyTrustResult {
-  return base.kid !== undefined
-    ? { status: 'registry_unavailable', verified: false, kid: base.kid }
-    : { status: 'legacy_embedded', verified: false };
-}
+/** Verdicts that confirm the key. */
+const RAISING_STATUSES: ReadonlySet<string> = new Set(['active', 'deprecated_valid']);
 
 /**
- * Apply ADR-0030 §4 rules 2-3, as amended at gate G2, to the registry-path
- * verdict `base`, for a package whose key-derived identifier MATCHED its
- * envelope key. (A mismatch takes `applyKeyDerivedRegistryRule` alone.)
- *
- * For a key-derived identifier, at any `bindingTier`:
- *   - A registry from the declared `trustRegistryUrl` that lists the
- *     envelope's `(kid, publicKey)` decides: its verdict stands.
- *   - Any other registry (bundle-carried, or no stated provenance)
- *     contributes only a lowering verdict (`revoked`, `deprecated_invalid`,
- *     `unknown_status`).
- *     A raising one (`active`, `deprecated_valid`) is ignored.
- *   - With no registry listing the key, or a raising verdict ignored, the
- *     status is `self_certified` at `pseudonymous`; at any other tier it is
- *     what the envelope alone yields with no registry supplied
- *     (`registry_unavailable` with a `kid`, `legacy_embedded` without) — never
- *     `active`, never `verified: true`. `self_certified` is reserved for the
- *     `pseudonymous` rung (§3).
+ * ADR-0030 §4 rules 2-3, as amended at gate G2 (spec v0.1.9 §9.4): which verdicts of
+ * the key document count for a signer with a key-derived identifier, at any
+ * `bindingTier`, whether or not the identifier matched its envelope key.
+ *   - A document fetched from the declared `trustRegistryUrl` that lists the key
+ *     decides: its verdict stands.
+ *   - Any other document (bundle-carried, or with no stated provenance) contributes
+ *     only a lowering verdict (`revoked`, `deprecated_invalid`, `unknown_status`). A
+ *     raising one (`active`, `deprecated_valid`) is ignored.
+ *   - With no document listing the key, or a raising verdict ignored, the answer is
+ *     `envelopeAlone`: what the envelope gives with no document supplied
+ *     (`evaluateKeyTrust` says what that is), never `verified: true`. `unknown_key` says
+ *     that the signer should have been listed, which holds for no key-derived identifier.
  */
-export function applySelfCertifiedKeyTrust(
-  base: KeyTrustResult,
-  bindingTier: unknown,
+export function keyDerivedKeyTrust(
+  verdict: KeyTrustResult,
   provenance: TrustRegistryProvenance | undefined,
+  envelopeAlone: KeyTrustResult,
 ): KeyTrustResult {
-  const listed = !UNLISTED_STATUSES.has(base.status);
-  if (listed && (provenance === 'declared-url' || LOWERING_STATUSES.has(base.status))) {
-    return base;
-  }
-  if (bindingTier !== SELF_CERTIFYING_TIER) {
-    return applyKeyDerivedRegistryRule(base, provenance);
-  }
-  return {
-    status: 'self_certified',
-    verified: false,
-    ...(base.kid !== undefined ? { kid: base.kid } : {}),
-  };
+  if (LOWERING_STATUSES.has(verdict.status)) return verdict;
+  return provenance === 'declared-url' && RAISING_STATUSES.has(verdict.status) ? verdict : envelopeAlone;
 }

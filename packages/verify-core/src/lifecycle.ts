@@ -342,7 +342,7 @@ function pickString(v: unknown): string | undefined {
  * Whether a lifecycle attestation's signing key is bound to the signer it names.
  *   - A key-derived identifier (`did:key:`) binds by derivation from `publicKey`,
  *     under the rule check #14 applies to a record: it binds when #14 reads
- *     `key_derived_match`.
+ *     `key_derived_match`. For an envelope with no `kid`, no registry is read.
  *   - Any other identifier binds when `publicKey` is the target record's own
  *     signing key, or when a registry fetched from its declared URL lists it
  *     under that identifier: check #14 reads `ok` for the node's `kid`, and
@@ -359,7 +359,8 @@ function isKeyBound(
   const signer = node['signer'] as SignerIdentity | undefined;
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') return false;
   if (isKeyDerivedIdentifier(signer.identifier)) {
-    return checkSignerIdentity(node, kid, binding.registry, publicKey).status === 'key_derived_match';
+    // With no `kid` the derivation alone decides, and no document is read.
+    return checkSignerIdentity(node, kid, kid ? binding.registry : undefined, publicKey).status === 'key_derived_match';
   }
   if (binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey)) return true;
   if (!kid || !binding.registry || binding.registryProvenance !== 'declared-url') return false;

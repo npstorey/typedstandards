@@ -212,16 +212,22 @@ test('an entry with no recorded identity is not compared with the record\'s sign
   await assertUnchanged(record, { keys: [bare] }, /lists the signing key as active/);
 });
 
-test('a signature that names no key id is looked up by its key', async () => {
-  const record = await signed('registry');
-  const { kid: _kid, ...signature } = record.signature;
-  const noKid = { ...record, signature: signature as Signed['signature'] };
-  const listed = (change: Json = {}) => ({ keys: [entry(record, { kid: 'example:any', ...change })] });
-  await assertUnchanged(noKid, listed(), /lists the signing key as active/);
-  await assertRefused(noKid, listed({ status: 'revoked' }), '#5 revoked', /lists the signing key as revoked/);
-  await assertUnlisted('registry', noKid, listed({ publicKey: OTHER_KEY }));
-  assert.equal((await verifyWith(noKid)).document.checks.keyTrust['status'], 'registry_unavailable', 'with no registry the key is not checked');
-});
+for (const signer of ['did:key', 'registry'] as const) {
+  test(`${signer} signer: a signature that names no key id is looked up by its key`, async () => {
+    const record = await signed(signer);
+    const { kid: _kid, ...signature } = record.signature;
+    const noKid = { ...record, signature: signature as Signed['signature'] };
+    const listed = (change: Json = {}) => ({ keys: [entry(record, { kid: 'example:any', ...change })] });
+    await assertUnchanged(noKid, listed(), /lists the signing key as active/);
+    await assertRefused(noKid, listed({ status: 'revoked' }), '#5 revoked', /lists the signing key as revoked/);
+    await assertRefused(noKid, listed({ status: 'deprecated', deprecatedAt: '2026-10-01T00:00:00.000Z' }), '#5 deprecated_invalid', /no proved time shows/);
+    await assertRefused(noKid, listed({ status: 'retired' }), '#5 unknown_status', /which the specification does not define/);
+    await assertRefused(noKid, listed({ signerIdentity: { bindingTier: 'platform', identifier: 'platform:someone-else', displayName: 'Another' } }), '#14 signer_identity_mismatch', /records the identity "platform:someone-else"/);
+    await assertUnlisted(signer, noKid, listed({ publicKey: OTHER_KEY }));
+    const alone = (await verifyWith(noKid)).document.checks.keyTrust;
+    assert.deepEqual(alone, { status: signer === 'did:key' ? 'self_certified' : 'registry_unavailable', verified: false }, 'with no registry the key is not checked');
+  });
+}
 
 test('a record signed before v0.1 with no key id: a key that is not listed is not refused', async () => {
   const record = await signed('registry');
