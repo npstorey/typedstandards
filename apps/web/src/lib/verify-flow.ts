@@ -28,6 +28,7 @@
 import {
   verifyRecord,
   validateRegistry,
+  MalformedRegistryError,
   evaluateSignature,
   verifyLifecycleChain,
   evaluateKeyTrust,
@@ -88,6 +89,7 @@ import {
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS,
   LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS,
   LIFECYCLE_ATTESTATION_OTHER_RECORD,
+  LIFECYCLE_ENTRY_WITHOUT_EVENT,
   LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS,
   LIFECYCLE_REINSTATEMENT_UNMATCHED,
 } from './trust-signal.ts';
@@ -265,8 +267,7 @@ function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
 }
 
 /** The text of an uploaded bundle, for `resolveInput`. A second byte order mark is
- *  not JSON; it is refused here because the page trims the text it is given, and
- *  `trim` removes one. */
+ *  not JSON; it is refused here so that the message names the file. */
 export async function readUploadedBundle(file: Pick<Blob, 'arrayBuffer'>): Promise<string> {
   const text = decodeRecordBytes(await file.arrayBuffer(), 'That file');
   if (text.startsWith('\ufeff')) throw new VerifyFlowError('That file is not valid JSON.');
@@ -765,23 +766,24 @@ export async function resolveCommitment(
   signal?: AbortSignal,
   opts: ResolveOptions = {},
 ): Promise<{ commitment: Commitment; url?: string }> {
-  const s = raw.trim();
   if (mode === 'bundle') {
     let parsed: unknown;
     try {
-      parsed = parseRecordText(s, 'That bundle');
+      // Read as given: JSON allows space, tab, LF and CR around the text, and no more.
+      parsed = parseRecordText(raw, 'That bundle');
     } catch (err) {
       if (err instanceof NotIJsonError) throw err;
       throw new VerifyFlowError('That bundle is not valid JSON.');
     }
     const commitment = parsed as Commitment;
-    if (!commitment || typeof commitment !== 'object' || !commitment.packageHash) {
+    if (!namesPackageHash(commitment)) {
       throw new VerifyFlowError(
         'That JSON is not a commitment bundle (it has no `packageHash`). Paste a §9.2.1 commitment sidecar — for example, what a publisher’s `/api/records/<id>/commitment` endpoint returns (the prior-era `/api/evidence/` path is still accepted).',
       );
     }
     return { commitment };
   }
+  const s = raw.trim();
   // `host` reaches BOTH branches: a bare identifier carries no origin, and a
   // package-blob URL's origin is storage rather than a publisher (see
   // deriveCommitmentUrlCandidates), so each resolves against it.
@@ -795,7 +797,7 @@ export async function resolveCommitment(
   for (const url of candidates) {
     try {
       const commitment = (await getJson(url, signal, 'commitment')) as Commitment;
-      if (!commitment?.packageHash) {
+      if (!namesPackageHash(commitment)) {
         throw new VerifyFlowError(
           `${shortUrl(url)} did not return a commitment (no \`packageHash\`).`,
         );
@@ -814,6 +816,13 @@ export async function resolveCommitment(
   throw lastError;
 }
 
+/** Whether `view` states a `packageHash`. An empty one is stated: no package has it, so
+ *  the run reports the record altered. */
+function namesPackageHash(view: Commitment | null | undefined): boolean {
+  const hash: unknown = view?.packageHash;
+  return hash !== undefined && hash !== null;
+}
+
 /** A resolution step, emitted as each piece is obtained (drives the live UI). */
 export interface ResolveStep {
   /** `bundle-directory` is the directory a record carries, which is never used. */
@@ -822,8 +831,8 @@ export interface ResolveStep {
   kind: SourceKind;
   url?: string;
   /** `done` (default) → the step retrieved/read its piece (rendered with a ✓).
-   *  `skipped` → the step intentionally retrieved NOTHING: the package content was
-   *  private (no location to fetch) or its location couldn't be reached. A ✓ would
+   *  `skipped` → the step left nothing to use: the package content was private (no
+   *  location to fetch), or a location couldn't be reached or read. A ✓ would
    *  misrepresent that, so the UI renders a neutral marker instead. */
   state?: 'done' | 'skipped';
 }
@@ -901,33 +910,29 @@ export async function resolveInput(
   // carried copy is not read (#93): only the declared registry can confirm the key,
   // and it can also disavow it. The carried copy is read in bundle mode, which stays
   // offline; online when no https: registry is declared; and online when the
-  // declared one cannot be fetched or is not valid. It can then only lower.
+  // declared one cannot be fetched or read. It can then only lower. With none carried,
+  // a declared one that cannot be fetched or read leaves no registry, and the run goes on.
   const registryUrl = commitment.trustRegistryUrl ?? commitment.trustRegistryUrlLegacy;
   const carriesRegistry = commitment.trustRegistry !== undefined;
   let registry: TrustRegistry | undefined;
   let registrySource: { kind: SourceKind; url?: string };
-  let declaredRegistryUnreachable = false;
+  let declaredUnused: string | undefined;
   if (carriesRegistry && (mode === 'bundle' || !isHttpsUrl(registryUrl))) {
     registry = validateRegistry(commitment.trustRegistry);
     registrySource = { kind: 'inline' };
-  } else if (carriesRegistry && registryUrl) {
-    let declared: TrustRegistry | undefined;
+  } else if (registryUrl) {
     try {
-      declared = validateRegistry(await getJson(registryUrl, signal));
+      registry = validateRegistry(await getJson(registryUrl, signal));
+      if (!registry) declaredUnused = 'could not be read';
     } catch (err) {
       if (signal?.aborted) throw err;
+      declaredUnused = 'could not be fetched';
     }
-    if (declared) {
-      registry = declared;
-      registrySource = { kind: 'fetched', url: registryUrl };
-    } else {
+    registrySource = { kind: 'fetched', url: registryUrl };
+    if (declaredUnused && carriesRegistry) {
       registry = validateRegistry(commitment.trustRegistry);
       registrySource = { kind: 'inline' };
-      declaredRegistryUnreachable = true;
     }
-  } else if (registryUrl) {
-    registry = validateRegistry(await getJson(registryUrl, signal));
-    registrySource = { kind: 'fetched', url: registryUrl };
   } else {
     registry = undefined;
     registrySource = { kind: 'fetched' };
@@ -936,29 +941,30 @@ export async function resolveInput(
   // The step says where the registry came from, for every signer (hub ADR-0030 §10;
   // #78): none declared; a bundle registry that is not valid; or a registry URL that
   // is not https:, which counts as carried in the bundle; or a declared registry that
-  // could not be fetched, so the carried one was read (#93).
+  // could not be fetched or read, so the carried one was read (#93), or none was.
   const registryStep: ResolveStep =
     registrySource.kind === 'inline'
       ? registry === undefined
         ? { key: 'registry', label: 'Trust registry in bundle is not valid — not used', kind: 'inline', state: 'skipped' }
-        : declaredRegistryUnreachable
+        : declaredUnused
           ? {
               key: 'registry',
-              label:
-                'The declared trust registry could not be fetched — read the one in the record, which can lower key trust, never raise it',
+              label: `The declared trust registry ${declaredUnused} — read the one in the record, which can lower key trust, never raise it`,
               kind: 'inline',
             }
           : { key: 'registry', label: 'Read trust registry from bundle', kind: 'inline' }
       : !registrySource.url
         ? { key: 'registry', label: 'No trust registry declared — none fetched', kind: 'fetched', state: 'skipped' }
-        : isHttpsUrl(registrySource.url)
-          ? { key: 'registry', label: 'Fetched publisher trust registry', kind: 'fetched', url: registrySource.url }
-          : {
-              key: 'registry',
-              label: 'Read trust registry from a URL that is not https: — it can lower key trust, never raise it',
-              kind: 'fetched',
-              url: registrySource.url,
-            };
+        : declaredUnused
+          ? registryNotUsed(`The declared trust registry ${declaredUnused}`, registrySource)
+          : isHttpsUrl(registrySource.url)
+            ? { key: 'registry', label: 'Fetched publisher trust registry', kind: 'fetched', url: registrySource.url }
+            : {
+                key: 'registry',
+                label: 'Read trust registry from a URL that is not https: — it can lower key trust, never raise it',
+                kind: 'fetched',
+                url: registrySource.url,
+              };
   onStep?.(registryStep);
 
   // Host directory (Phase D recognition dimension). It is the verifier's curator
@@ -1010,6 +1016,17 @@ export async function resolveInput(
     },
     ...(registryProvenance ? { registryProvenance } : {}),
     fullyOffline,
+  };
+}
+
+/** The registry step of a run that goes on with no registry; `why` says what happened. */
+function registryNotUsed(why: string, source: { kind: SourceKind; url?: string }): ResolveStep {
+  return {
+    key: 'registry',
+    label: `${why} — the signing key was not checked against one`,
+    kind: source.kind,
+    ...(source.url ? { url: source.url } : {}),
+    state: 'skipped',
   };
 }
 
@@ -1179,9 +1196,23 @@ export function runVerify(
  * Rekor parity is dropped (see `buildVerifyInput`), and verify-core sends no request
  * at all (#105); hosted/URL verification is unaffected. #10 is resolved from the
  * carried signed attestation chain when there is one (#119 P3), and at STATE depth
- * otherwise.
+ * otherwise. A registry verify-core cannot look a key up in is set aside: `onStep` says
+ * so, and the run goes on with none.
  */
-export async function verifyResolved(resolved: ResolvedInput): Promise<{ input: VerifyInput; result: VerifyResult }> {
+export async function verifyResolved(
+  resolved: ResolvedInput,
+  onStep?: (step: ResolveStep) => void,
+): Promise<{ input: VerifyInput; result: VerifyResult }> {
+  try {
+    return await verifyAgainst(resolved);
+  } catch (err) {
+    if (!(err instanceof MalformedRegistryError)) throw err;
+    onStep?.(registryNotUsed('The trust registry could not be read', resolved.sources.registry));
+    return verifyAgainst({ ...resolved, registry: undefined, registryProvenance: undefined });
+  }
+}
+
+async function verifyAgainst(resolved: ResolvedInput): Promise<{ input: VerifyInput; result: VerifyResult }> {
   const input = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
   const result = await runVerify(
     input,
@@ -1593,6 +1624,7 @@ export function checkSignalsOf(
   if (failed.some((f) => f.signatureValid === null)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.null);
   if (result.lifecycle.unmatchedReinstatements) add('10', 'Lifecycle', LIFECYCLE_REINSTATEMENT_UNMATCHED);
   if (result.lifecycle.otherRecordAttestations) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_OTHER_RECORD);
+  if (result.lifecycle.entriesWithoutNode) add('10', 'Lifecycle', LIFECYCLE_ENTRY_WITHOUT_EVENT);
   if (result.typeResolution) add('12', 'Node type', TYPE_RESOLUTION_SIGNALS[result.typeResolution.status]);
   // #14: a match against a registry the record supplied establishes nothing (#78); a
   // mismatch against it still alarms.
@@ -1935,6 +1967,8 @@ export function buildCheckRows(
     }
     for (const id of life.unmatchedReinstatements ?? []) event('Reinstatement set aside', id);
     for (const o of life.otherRecordAttestations ?? []) event('Names another record', o.nodeId);
+    const empty = life.entriesWithoutNode;
+    if (empty) math.push({ label: 'Carries no event', value: `${empty} ${empty === 1 ? 'entry' : 'entries'}` });
     rows.push(checkRow('10', math));
   }
 

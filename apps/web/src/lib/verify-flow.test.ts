@@ -34,6 +34,7 @@ import {
   presentVerification,
   resolveInput,
   runVerify,
+  verifyResolved,
   buildCheckRows,
   registryMetaOf,
   registryProvenanceOf,
@@ -2157,6 +2158,85 @@ test('#93 item 1: online, a declared registry that cannot be fetched falls back 
   const shown = presentVerification(run.resolved, run.vinput, run.result);
   assert.notEqual(shown.verdict.headline, 'Verified');
   assert.equal(shown.recognition.status, 'host_recognized_key_unconfirmed');
+});
+
+test('a declared registry that cannot be fetched, with none carried: the run goes on, and a step says so', async () => {
+  const m = mintSigned({ identifier: 'urn', bindingTier: 'platform', inlineRegistry: false, declareUrl: false });
+  const commitment = { ...m.commitment, trustRegistryUrl: LISTED_REGISTRY_URL };
+  for (const mode of ['url', 'bundle'] as const) {
+    const run = await runWith(commitment, DIRECTORY_ROUTE, mode);
+    assert.deepEqual(
+      run.registryStep,
+      {
+        key: 'registry',
+        label: 'The declared trust registry could not be fetched — the signing key was not checked against one',
+        kind: 'fetched',
+        url: LISTED_REGISTRY_URL,
+        state: 'skipped',
+      },
+      mode,
+    );
+    assert.equal(run.resolved.registry, undefined, mode);
+    assert.equal(run.resolved.registryProvenance, undefined, mode);
+    assert.equal(run.result.envelopeIntegrity.status, 'verified', mode);
+    assert.equal(run.result.keyTrust?.status, 'registry_unavailable', mode);
+    const shown = presentVerification(run.resolved, run.vinput, run.result);
+    assert.equal(rowOf(shown.rows, '5').signal.label, KEY_TRUST_SIGNALS.registry_unavailable.label, mode);
+    assert.notEqual(shown.verdict.tier, 'verified', mode);
+  }
+});
+
+test('a declared registry that is not a list of keys is not used, and a step says it could not be read', async () => {
+  const m = mintSigned({ identifier: 'urn', bindingTier: 'platform', inlineRegistry: false, declareUrl: false });
+  const commitment = { ...m.commitment, trustRegistryUrl: LISTED_REGISTRY_URL };
+  for (const doc of [null, {}, { keys: null }, { keys: [null] }]) {
+    const run = await runWith(commitment, { [LISTED_REGISTRY_URL]: doc, ...DIRECTORY_ROUTE }, 'url');
+    assert.equal(
+      run.registryStep?.label,
+      'The declared trust registry could not be read — the signing key was not checked against one',
+      JSON.stringify(doc),
+    );
+    assert.equal(run.registryStep?.state, 'skipped');
+    assert.equal(run.result.keyTrust?.status, 'registry_unavailable');
+  }
+  // With one carried, that one is read, and the step says why.
+  const both = mintSigned({ identifier: 'urn', bindingTier: 'platform', inlineRegistry: true, declareUrl: false });
+  const run = await runWith({ ...both.commitment, trustRegistryUrl: LISTED_REGISTRY_URL }, { [LISTED_REGISTRY_URL]: {}, ...DIRECTORY_ROUTE }, 'url');
+  assert.equal(
+    run.registryStep?.label,
+    'The declared trust registry could not be read — read the one in the record, which can lower key trust, never raise it',
+  );
+  assert.equal(run.resolved.registryProvenance, 'bundle');
+});
+
+test('a caller that stops the run while the registry is fetched stops it', async () => {
+  const m = mintSigned({ identifier: 'urn', bindingTier: 'platform', inlineRegistry: false, declareUrl: false });
+  const ac = new AbortController();
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    ac.abort();
+    throw new Error('stopped');
+  }) as typeof globalThis.fetch;
+  try {
+    await assert.rejects(resolveInput('bundle', JSON.stringify({ ...m.commitment, trustRegistryUrl: LISTED_REGISTRY_URL }), ac.signal));
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a key document no key can be looked up in is set aside by the run, and a step says so', async () => {
+  const m = mintSigned({ identifier: 'urn', bindingTier: 'platform', inlineRegistry: true, declareUrl: false });
+  const resolved = await resolveInput('bundle', JSON.stringify(m.commitment));
+  const steps: ResolveStep[] = [];
+  for (const registry of [{}, { keys: [null] }]) {
+    const { result } = await verifyResolved({ ...resolved, registry: registry as unknown as typeof resolved.registry }, (s) => steps.push(s));
+    assert.equal(result.envelopeIntegrity.status, 'verified');
+    assert.equal(result.keyTrust?.status, 'registry_unavailable');
+  }
+  assert.deepEqual(
+    steps.map((s) => [s.key, s.label, s.state]),
+    Array(2).fill(['registry', 'The trust registry could not be read — the signing key was not checked against one', 'skipped']),
+  );
 });
 
 test('#93 item 1: bundle mode makes no network call, even when the record declares an https: registry', async () => {

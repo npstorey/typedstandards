@@ -818,6 +818,12 @@ export const LIFECYCLE_ATTESTATION_OTHER_RECORD: TrustSignalDescriptor = {
   label: 'Lifecycle event names another record',
   detail: 'A lifecycle event carried with this record names a different record, so it was set aside and does not change the status.',
 };
+/** A carried entry with no attestation in it names no record, so it is set aside. */
+export const LIFECYCLE_ENTRY_WITHOUT_EVENT: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Lifecycle entry carries no event',
+  detail: 'An entry in the lifecycle events carried with this record holds no event, so it was set aside and does not change the status.',
+};
 /** A reinstatement lifts only the withdrawal it names (spec §8.10.1). */
 export const LIFECYCLE_REINSTATEMENT_UNMATCHED: TrustSignalDescriptor = {
   tier: 'attention',
