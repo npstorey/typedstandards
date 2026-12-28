@@ -6,6 +6,16 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## Unreleased
+
+- **The table of specification §9.1.1 is exported** as `REJECTING_RESULTS`: for each check, which statuses
+  reject the node and which are reported. `rejectingChecks(result)` lists the checks of a `verifyRecord`
+  result that reject the node, in the order of their numbers, each with its field and status; the list is
+  empty when none does. Results found while a file is read (the table's `before #1`) are not in a result, so
+  the function does not list them.
+- `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
+  verify, as `REKOR_REASON_STATUS` does for check #8.
+
 ## 0.18.0 — 2026-12-28
 
 **A minor bump**: new exports and result fields, and checks #2, #4, #5, #7, #8, #10 and #14 give another
