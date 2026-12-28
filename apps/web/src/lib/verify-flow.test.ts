@@ -2167,7 +2167,6 @@ const ATTENTION_CASES: { status: string; check: string; over: Partial<VerifyResu
   { status: '#5 KEY_TRUST_SUPPLIED_REGISTRY', check: '5', over: {}, meta: SUPPLIED_META },
   { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false, rekorCheck: { status: 'unconfirmed', reason: 'log_unavailable' } } },
   { status: '#12 unknown_type', check: '12', over: { typeResolution: { status: 'unknown_type', type: 'x/y/v1' } as VerifyResult['typeResolution'] } },
-  { status: '#15 captureMethod_unknown', check: '15', over: { captureMethodVocab: { status: 'captureMethod_unknown', profileType: 'x' } as VerifyResult['captureMethodVocab'] } },
   { status: '#16 contentProfile_unknown', check: '16', over: { contentProfile: { status: 'contentProfile_unknown' } as VerifyResult['contentProfile'] } },
   { status: '#16 contentProfile_inconsistent', check: '16', over: { contentProfile: { status: 'contentProfile_inconsistent' } as VerifyResult['contentProfile'] } },
   { status: '#17 skillText_absent', check: '17', over: { systemPrompt: { status: 'skillText_absent' } } },
@@ -2194,6 +2193,18 @@ test('#86: a package whose only non-green result is an attention-tier check does
     assert.notEqual(v.headline, 'Commitment verified — content private', c.status);
     assert.ok(v.detail.includes(`#${amber[0].num} ${amber[0].name}`), `${c.status}: the headline names the amber check (${v.detail})`);
   }
+});
+
+test('#15: a capture method outside its profile\'s vocabulary fails the package; one inside it, or one whose profile is not resolved, does not', () => {
+  const read = (status: string) => {
+    const result = onlyOne({ captureMethodVocab: { status, profileType: 'x' } as VerifyResult['captureMethodVocab'] });
+    const row = buildCheckRows(result, ROW_INPUT, ROW_COMMITMENT, DECLARED_META).find((r) => r.num === '15');
+    return [row?.signal.tier, rollupVerdict(result, DECLARED_META).headline];
+  };
+  assert.deepEqual(read('captureMethod_unknown'), ['alarm', 'Verification failed']);
+  assert.deepEqual(read('ok'), ['verified', 'Verified']);
+  assert.deepEqual(read('producerProfile_bundle_unresolved'), ['normal', 'Verified']);
+  assert.deepEqual(read('no_capture_method'), ['normal', 'Verified']);
 });
 
 test('#86: the self-certified and content-private branches follow the same guard', () => {

@@ -63,3 +63,23 @@ test('check #5: a key the document does not list, or lists with an undefined sta
   assert.deepEqual(read(await shown({ ...bundle, trustRegistry: { ...registry, keys: [] } }), '5'), { row: 'alarm', fails: true }, 'an empty list');
   assert.deepEqual(read(await shown({ ...bundle, trustRegistry: { keys: 'none' } }), '5'), { row: 'attention', fails: false }, 'not a list of keys');
 });
+
+test('check #10: a carried event that names the record and does not hold fails it; one naming another record does not', async () => {
+  const bundle = captured('q15-d67b8e');
+  const [withdrawal, reinstatement] = bundle['lifecycleAttestations'] as [Json, Json];
+  const carrying = async (...entries: Json[]) => read(await shown({ ...bundle, lifecycleAttestations: entries }), '10');
+  assert.deepEqual(await carrying(withdrawal, reinstatement), { row: 'normal', fails: false }, 'as captured');
+  const node = withdrawal['node'] as Json;
+  assert.deepEqual(await carrying({ ...withdrawal, nodeId: 'b'.repeat(64) }), { row: 'alarm', fails: true }, 'another nodeId');
+  assert.deepEqual(await carrying({ ...withdrawal, signature: reinstatement['signature'] }), { row: 'alarm', fails: true }, 'another signature');
+  assert.deepEqual(await carrying({ node, nodeId: withdrawal['nodeId'] }), { row: 'alarm', fails: true }, 'no signature');
+  assert.deepEqual(await carrying({ ...withdrawal, node: { ...node, targetNodeId: 'c'.repeat(64) } }), { row: 'attention', fails: false }, 'another record');
+});
+
+test('check #10: a reinstatement with no withdrawal before it to lift is reported and does not fail the record', async () => {
+  const bundle = captured('q15-d67b8e');
+  const [, reinstatement] = bundle['lifecycleAttestations'] as [Json, Json];
+  const p = await shown({ ...bundle, lifecycleAttestations: [reinstatement] });
+  assert.deepEqual(read(p, '10'), { row: 'attention', fails: false });
+  assert.ok(p.rows.find((r) => r.num === '10')!.math.some((m) => m.label === 'Reinstatement set aside' && m.full === reinstatement['nodeId']));
+});

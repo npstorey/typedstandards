@@ -185,7 +185,7 @@ test('verify: a carried attestation\'s nodeId must be its node\'s hash, whatever
 test('verify: a carried attestation must be signed, so an empty signature or publicKey fails its record', async () => {
   for (const field of ['signature', 'publicKey']) {
     const report = await verifyWithWithdrawal((carried) => { carried.signature[field] = ''; });
-    assertOneFailure(report, 'map/header', '  FAIL  active     map/header: #10 lifecycleAttestations[0].signature null');
+    assertOneFailure(report, 'map/header', '  FAIL  active     map/header: #10 lifecycleAttestations[0].signature false');
   }
 });
 

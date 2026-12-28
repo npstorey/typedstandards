@@ -348,7 +348,6 @@ function verifyAttestation(values: VerifyValues, value: JsonObject, io: Io): { d
   if (values.package !== undefined) throw usageError('--package: the input is one attestation, which has no package');
   if (values.blob !== undefined) throw usageError('--blob: the input is one attestation, which references no file');
   const check = checkAttestationNode(carried);
-  if (check.signatureValid === null) throw usageError('--input: signature: the signature or the publicKey is empty, so the attestation is not signed');
 
   const signer = carried.node['signer'];
   const signerId = isObject(signer) && typeof signer['identifier'] === 'string' ? signer['identifier'] : '';

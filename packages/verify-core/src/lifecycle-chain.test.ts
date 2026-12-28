@@ -7,6 +7,8 @@
 // nodes (Ed25519ph) and prove: a valid chain resolves the state; a forged signature,
 // a hash≠nodeId, and an attestation targeting a different node are all EXCLUDED; the
 // §8.10.3 retention asymmetry holds; and withdrawn→reinstated resolves correctly.
+// The last tests hold §8.10.1's order and its rule that a reinstatement lifts only the
+// withdrawal it names, and §8.8.1's rule for an entry that names the record and fails.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -132,4 +134,117 @@ test('no carried nodes ⇒ an empty active chain (caller falls back to STATE/leg
   const r = resolve([]);
   assert.equal(r.status, 'active');
   assert.equal(r.chain.length, 0);
+});
+
+// --- §8.10.1: the order, and the withdrawal a reinstatement names -----------
+
+const at = (second: number) => `2026-06-02T00:00:${String(second).padStart(2, '0')}Z`;
+const withdraws = (createdAt: string, extra: object = {}) => buildAttestation({ type: ATTESTATION_WITHDRAWS, createdAt, reason: 'a stated reason', ...extra });
+const reinstates = (createdAt: string, priorWithdrawalNodeId: string, extra: object = {}) =>
+  buildAttestation({ type: ATTESTATION_REINSTATES, createdAt, priorWithdrawalNodeId, ...extra });
+
+test('a reinstatement that names the latest withdrawal before it lifts it, through a second round', () => {
+  const w1 = withdraws(at(1));
+  const r1 = reinstates(at(2), w1.nodeId);
+  const w2 = withdraws(at(3));
+  const r2 = reinstates(at(4), w2.nodeId);
+  assert.equal(resolve([w1, r1]).status, 'active');
+  assert.equal(resolve([w1, r1, w2]).status, 'withdrawn');
+  const both = resolve([r2, w2, r1, w1]);
+  assert.equal(both.status, 'active');
+  assert.equal(both.reinstatedAt, at(4));
+  assert.equal('unmatchedReinstatements' in both, false);
+});
+
+test('a reinstatement that names anything else does not move the status, and is reported', () => {
+  const outsiderSeed = SEED.map((b) => b ^ 0x55);
+  const w1 = withdraws(at(1));
+  const w2 = withdraws(at(2));
+  const third = withdraws(at(3), { signer: OUTSIDER, seed: outsiderSeed });
+  const named: Array<[string, string]> = [
+    ['an earlier withdrawal', w1.nodeId],
+    ['a withdrawal the verifier does not hold', 'd'.repeat(64)],
+    ['a withdrawal by another signer', third.nodeId],
+    ['the record itself', CONTENT_NODE_ID],
+    ['the right id in upper case', w2.nodeId.toUpperCase()],
+  ];
+  for (const [what, prior] of named) {
+    const re = reinstates(at(4), prior);
+    const r = resolve([w1, w2, third, re]);
+    assert.equal(r.status, 'withdrawn', what);
+    assert.deepEqual(r.unmatchedReinstatements, [re.nodeId], what);
+    assert.equal(r.chain.length, 4, `${what}: it stays in the chain`);
+    assert.equal(r.withdrawnAt, at(2), what);
+    assert.equal(r.reinstatedAt, undefined, `${what}: no reinstatement counts`);
+  }
+  assert.equal(resolve([w1, w2, third, reinstates(at(4), w2.nodeId)]).status, 'active', 'the one that names it');
+});
+
+test('a reinstatement dated before the withdrawal it names does not lift it', () => {
+  const w = withdraws(at(5));
+  const early = reinstates(at(4), w.nodeId);
+  const r = resolve([w, early]);
+  assert.equal(r.status, 'withdrawn');
+  assert.deepEqual(r.unmatchedReinstatements, [early.nodeId]);
+});
+
+test('createdAt is compared as a time, not as text', () => {
+  const whole = '2026-06-02T00:00:00Z';
+  const half = '2026-06-02T00:00:00.500Z';
+  const w1 = withdraws(whole);
+  assert.equal(resolve([w1, reinstates(half, w1.nodeId)]).status, 'active', 'half a second later');
+  const w2 = withdraws(half);
+  assert.equal(resolve([w2, reinstates(whole, w2.nodeId)]).status, 'withdrawn', 'half a second earlier');
+  const w3 = withdraws('2026-06-02T02:00:00+02:00');
+  assert.equal(resolve([w3, reinstates(half, w3.nodeId)]).status, 'active', 'an offset');
+});
+
+test('two attestations with the same createdAt are ordered by nodeId, lower first', () => {
+  const w = withdraws(at(1));
+  const seen = new Set<string>();
+  for (let i = 0; seen.size < 2 && i < 64; i++) {
+    const re = reinstates(at(1), w.nodeId, { reason: `reason ${i}` });
+    const expected = w.nodeId < re.nodeId ? 'active' : 'withdrawn';
+    assert.equal(resolve([re, w]).status, expected);
+    assert.equal(resolve([w, re]).status, expected);
+    seen.add(expected);
+  }
+  assert.equal(seen.size, 2, 'both orders were seen');
+});
+
+// --- §8.8.1: an entry that names the record and does not hold ---------------
+
+test('an entry that names the record and does not hold is listed as failed; one that holds is not', () => {
+  const w = withdraws(at(1));
+  const signature = w.signature!;
+  const zeros = b64(new Uint8Array(64));
+  const cases: Array<[string, CarriedLifecycleNode, object]> = [
+    ['another nodeId', { ...w, nodeId: 'b'.repeat(64) }, { nodeIdMatches: false, signatureValid: true }],
+    ['another reason', { ...w, node: { ...w.node, reason: 'another' } }, { nodeIdMatches: false, signatureValid: false, signatureFailReason: 'signature_mismatch' }],
+    ['another signature', { ...w, signature: { ...signature, signature: zeros } }, { nodeIdMatches: true, signatureValid: false, signatureFailReason: 'signature_mismatch' }],
+    ['an empty signature', { ...w, signature: { ...signature, signature: '' } }, { nodeIdMatches: true, signatureValid: false, signatureFailReason: 'signature_malformed' }],
+    ['an empty publicKey', { ...w, signature: { ...signature, publicKey: '' } }, { nodeIdMatches: true, signatureValid: false, signatureFailReason: 'public_key_malformed' }],
+    ['no signature envelope', { node: w.node, nodeId: w.nodeId }, { nodeIdMatches: true, signatureValid: null }],
+  ];
+  for (const [what, entry, reading] of cases) {
+    const r = resolve([entry]);
+    assert.deepEqual(r.failedAttestations, [{ nodeId: entry.nodeId, type: ATTESTATION_WITHDRAWS, ...reading }], what);
+    assert.equal(r.status, 'active', what);
+    assert.equal(r.chain.length, 0, what);
+  }
+  const held = resolve([w]);
+  assert.equal(held.status, 'withdrawn');
+  assert.equal('failedAttestations' in held, false);
+  assert.equal('otherRecordAttestations' in held, false);
+});
+
+test('an entry that names another record is set aside, whether or not it holds', () => {
+  const targetNodeId = 'c'.repeat(64);
+  const w = withdraws(at(1), { targetNodeId });
+  for (const entry of [w, { ...w, nodeId: 'b'.repeat(64) }, { node: w.node, nodeId: w.nodeId }]) {
+    const r = resolve([entry]);
+    assert.deepEqual(r.otherRecordAttestations, [{ nodeId: entry.nodeId, type: ATTESTATION_WITHDRAWS, targetNodeId }]);
+    assert.equal('failedAttestations' in r, false);
+    assert.equal(r.status, 'active');
+  }
 });

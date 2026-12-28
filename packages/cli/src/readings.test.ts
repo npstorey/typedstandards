@@ -1,7 +1,6 @@
 // The alarm table of G0 D3 (typedstandards#109): verify fails on the statuses
 // typedstandards.org's verifier reads as alarm, and the copied tables
-// still equal the site's, tier by tier, but for the differences
-// named in DIFFERS.
+// still equal the site's, tier by tier.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,13 +19,7 @@ import { REKOR_INCLUDED_TIER, SITE_TABLES, TIMESTAMP_REASON_TIERS, readingsOf, t
 // type-check program.
 const SITE = fileURLToPath(new URL('../../../apps/web/src/lib/trust-signal.ts', import.meta.url));
 
-/** Where the command's tier is not the site's: [the command's, the site's]. Both are pinned. */
-const DIFFERS: Record<string, Record<string, [Tier, Tier]>> = {
-  // Spec §9.2 check #15: a value outside the profile's vocabulary rejects the node.
-  CAPTURE_METHOD_VOCAB_SIGNALS: { captureMethod_unknown: ['alarm', 'attention'] },
-};
-
-test('the copied tiers equal typedstandards.org\'s but for the named differences, table by table (apps/web/src/lib/trust-signal.ts)', async () => {
+test('the copied tiers equal typedstandards.org\'s, table by table (apps/web/src/lib/trust-signal.ts)', async () => {
   const site = (await import(SITE)) as Record<string, { tier: Tier } | Record<string, { tier: Tier }>>;
   let compared = 0;
   for (const [name, ours] of Object.entries(SITE_TABLES)) {
@@ -39,11 +32,6 @@ test('the copied tiers equal typedstandards.org\'s but for the named differences
       continue;
     }
     const siteTiers = Object.fromEntries(Object.entries(theirs as Record<string, { tier: Tier }>).map(([k, v]) => [k, v.tier]));
-    for (const [status, [here, there]] of Object.entries(DIFFERS[name] ?? {})) {
-      assert.equal((ours as Record<string, Tier>)[status], here, `${name}.${status}: the CLI's tier`);
-      assert.equal(siteTiers[status], there, `${name}.${status}: the site's tier moved; drop it from DIFFERS if the two now agree`);
-      siteTiers[status] = here;
-    }
     assert.deepEqual(ours, siteTiers, `${name}: the CLI's tiers differ from the site's`);
     compared += Object.keys(ours).length;
   }

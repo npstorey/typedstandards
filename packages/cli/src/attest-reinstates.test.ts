@@ -2,7 +2,9 @@
 // §8.12.1): `priorWithdrawalNodeId` is required, 64 lowercase hex, and `reason` is
 // optional. The whole path is run: sign, withdraw, attest, view with both, verify.
 //
-// Not claimed: that a verifier compares `priorWithdrawalNodeId` with the withdrawal.
+// The last tests hold what `verify` does with a carried entry: a reinstatement lifts only
+// the withdrawal it names (§8.10.1), and an entry that names the record and does not hold
+// fails it (§8.8.1).
 // It reads the status from the latest lifecycle node by the record's signer, and
 // requires the field to be present; README.md says so.
 //
@@ -178,4 +180,38 @@ test('the built bin: sign, withdraw, attest, view, verify, each with the times i
   } finally {
     dir.cleanup();
   }
+});
+
+test('a reinstates that names another withdrawal leaves the record withdrawn: attention, exit 0', async () => {
+  const r = await withdrawnRecord();
+  const re = await attest({ type: REINSTATES, targetNodeId: r.target, priorWithdrawalNodeId: PRIOR, signer: SIGNER, createdAt: T2 }, r.seed.b64);
+  const view = await viewOf(r.signed, [r.withdrawal, re.out]);
+  assert.equal(view.code, EXIT.ok, view.err);
+  assert.equal((JSON.parse(view.out) as { lifecycle: { status: string } }).lifecycle.status, 'withdrawn');
+  for (const { err } of [view, await verifyJson(view.out)]) {
+    assert.match(err, /#10 lifecycleAttestations\[1\]\.priorWithdrawalNodeId: reinstatement_unmatched \(attention\)/);
+  }
+  const v = await verifyJson(view.out);
+  assert.equal(v.code, EXIT.ok, v.err);
+  assert.equal(v.json.lifecycle.status, 'withdrawn');
+});
+
+test('a carried entry that names the record and does not hold fails it, exit 1; one that holds, or names another record, does not', async () => {
+  const r = await withdrawnRecord();
+  const view = JSON.parse((await viewOf(r.signed, [r.withdrawal])).out) as { lifecycleAttestations: Array<{ node: object; nodeId: string; signature: object }> };
+  const entry = view.lifecycleAttestations[0]!;
+  const carrying = (change: object) => verifyJson({ ...view, lifecycleAttestations: [{ ...entry, ...change }] });
+  assert.equal((await carrying({})).code, EXIT.ok, 'as it was signed');
+  const failing: Array<[string, object, RegExp]> = [
+    ['another nodeId', { nodeId: PRIOR }, /lifecycleAttestations\[0\]\.nodeId: false \(alarm\)/],
+    ['another reason', { node: { ...entry.node, reason: 'another' } }, /lifecycleAttestations\[0\]\.signature: signature_mismatch \(alarm\)/],
+    ['an empty signature', { signature: { ...entry.signature, signature: '' } }, /lifecycleAttestations\[0\]\.signature: signature_malformed \(alarm\)/],
+  ];
+  for (const [what, change, message] of failing) {
+    const v = await carrying(change);
+    assert.equal(v.code, EXIT.verificationFailed, `${what}: ${v.err}`);
+    assert.match(v.err, message, what);
+  }
+  const other = await carrying({ node: { ...entry.node, targetNodeId: TARGET } });
+  assert.equal(other.code, EXIT.ok, 'an entry about another record is set aside');
 });

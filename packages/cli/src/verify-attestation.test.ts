@@ -95,6 +95,8 @@ test('an altered node, a changed nodeId, another node\'s signature and another k
     ['another node\'s signature', { ...n, signature: { ...n.signature, signature: other.signature.signature } }, [signature]],
     ['another key', { ...n, signature: { ...n.signature, publicKey: other.signature.publicKey } }, [signature]],
     ['a signature that is not base64', { ...n, signature: { ...n.signature, signature: '%%%' } }, [{ ...signature, status: 'signature_malformed' }]],
+    ['an empty signature', { ...n, signature: { ...n.signature, signature: '' } }, [{ ...signature, status: 'signature_malformed' }]],
+    ['an empty publicKey', { ...n, signature: { ...n.signature, publicKey: '' } }, [{ ...signature, status: 'public_key_malformed' }]],
   ];
   for (const [label, input, failures] of cases) {
     const r = await verify(input);
@@ -103,7 +105,7 @@ test('an altered node, a changed nodeId, another node\'s signature and another k
     assert.equal(doc.ok, false, label);
     assert.deepEqual(doc.failures, failures, label);
     assert.ok(doc.notChecked.includes(NOT_CHECKED_AUTHORIZATION), label);
-    assert.match(r.err, /#10 attestation\.(nodeId: false|signature: signature_m(ismatch|alformed)) \(alarm\)/, label);
+    assert.match(r.err, /#10 attestation\.(nodeId: false|signature: (signature_mismatch|signature_malformed|public_key_malformed)) \(alarm\)/, label);
   }
 });
 
@@ -143,8 +145,6 @@ test('input that is not one signed attestation exits 2 with nothing on stdout', 
     [{ ...n, node: [] }, /node must be an object/],
     [{ ...n, nodeId: 1 }, /nodeId must be a string/],
     [{ ...n, signature: null }, /signature must be an object with a signature and a publicKey string/],
-    [{ ...n, signature: { ...n.signature, signature: '' } }, /the attestation is not signed/],
-    [{ ...n, signature: { ...n.signature, publicKey: '' } }, /the attestation is not signed/],
     [{ ...n, node: { ...n.node, type: 'content/analysis/v1' } }, /node\.type must be an attestation type/],
     [{ ...n, node: { ...n.node, type: undefined } }, /node\.type must be an attestation type/],
     [[n], /--input must be a JSON object/],

@@ -83,6 +83,10 @@ import {
   LIFECYCLE_SOURCE_SIGNALS,
   ATTESTATION_AUTHORIZATION_SIGNALS,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS,
+  LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS,
+  LIFECYCLE_ATTESTATION_OTHER_RECORD,
+  LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS,
+  LIFECYCLE_REINSTATEMENT_UNMATCHED,
 } from './trust-signal.ts';
 import {
   BARE_ID_ANCHOR,
@@ -1528,6 +1532,15 @@ export function checkSignalsOf(
   // corrected).
   const incomplete = eventsLackingFields(result);
   if (incomplete.length > 0) add('10', 'Lifecycle', lifecycleMissingFieldSignal(incomplete));
+  // A carried event that names this record and does not hold rejects it; one that names
+  // another record, and a reinstatement that names no withdrawal it can lift, are
+  // reported (spec §8.8.1, §8.10.1).
+  const failed = result.lifecycle.failedAttestations ?? [];
+  if (failed.some((f) => !f.nodeIdMatches)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS.false);
+  if (failed.some((f) => f.signatureValid === false)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.false);
+  if (failed.some((f) => f.signatureValid === null)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.null);
+  if (result.lifecycle.unmatchedReinstatements) add('10', 'Lifecycle', LIFECYCLE_REINSTATEMENT_UNMATCHED);
+  if (result.lifecycle.otherRecordAttestations) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_OTHER_RECORD);
   if (result.typeResolution) add('12', 'Node type', TYPE_RESOLUTION_SIGNALS[result.typeResolution.status]);
   // #14: a match against a registry the record supplied establishes nothing (#78); a
   // mismatch against it still alarms.
@@ -1866,6 +1879,13 @@ export function buildCheckRows(
     for (const v of eventsLackingFields(result)) {
       math.push({ label: `Lacks ${(v.missingFields ?? []).join(', ')}`, value: truncMiddle(v.nodeId), mono: true, full: v.nodeId });
     }
+    const event = (label: string, nodeId: string) => math.push({ label, value: truncMiddle(nodeId), mono: true, full: nodeId });
+    for (const f of life.failedAttestations ?? []) {
+      if (!f.nodeIdMatches) event('Does not hash to its id', f.nodeId);
+      if (f.signatureValid !== true) event(f.signatureValid === null ? 'Unsigned' : 'Signature does not verify', f.nodeId);
+    }
+    for (const id of life.unmatchedReinstatements ?? []) event('Reinstatement set aside', id);
+    for (const o of life.otherRecordAttestations ?? []) event('Names another record', o.nodeId);
     rows.push(checkRow('10', math));
   }
 
@@ -1980,6 +2000,9 @@ export interface Verdict {
  *     fails; one that could not be fetched caveats, as #4 reads the same fact
  *     (`blobRefsOnlyUnfetched`, #89 D2).
  *   - #6: an envelope kid that differs from `metadata.signingKeyId` fails (#88).
+ *   - #10: a carried lifecycle event that names this record and does not hash to its id,
+ *     or whose signature does not verify, fails; one naming another record caveats.
+ *   - #15: a capture method outside its profile's vocabulary fails.
  */
 export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNSTATED_REGISTRY): Verdict {
   const integrity = result.envelopeIntegrity;
@@ -2003,6 +2026,10 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
     classifyTimestamp(result.hasTimestamp, result.rfc3161) === 'fails' ||
     // A transparency-log proof that does not hold for this package (§9.2 check #8).
     result.rekorCheck.status === 'failed' ||
+    // A carried lifecycle event that names this record and does not hold (§9.2 check #10).
+    (result.lifecycle?.failedAttestations?.length ?? 0) > 0 ||
+    // A capture method outside the profile's vocabulary (§9.2 check #15).
+    result.captureMethodVocab?.status === 'captureMethod_unknown' ||
     // The envelope kid is not the one the package signs (#88).
     result.signingKeyIdConsistency?.status === 'signingKeyId_mismatch' ||
     result.signerIdentity?.status === 'signer_identity_mismatch' ||

@@ -1,9 +1,8 @@
 // How each check's result reads (typedstandards#109 G0 D3). `verify` exits 1 when
 // any check reads `alarm`; `attention` readings print on stderr and do not fail.
 //
-// The tiers are COPIED from typedstandards.org's verifier, with one difference, marked
-// at CAPTURE_METHOD_VOCAB below: apps/web/src/lib/trust-signal.ts at 0bb0527, the
-// table named beside each map below. verify-core exports no classification of its
+// The tiers are COPIED from typedstandards.org's verifier, apps/web/src/lib/trust-signal.ts,
+// the table named beside each map below; readings.test.ts compares them. verify-core exports no classification of its
 // own; moving one shared table into verify-core is a candidate for a later core
 // minor (#109 G0 ruling, note 2). Each map is keyed by verify-core's status union,
 // so a status verify-core adds fails this file's typecheck until it is classified.
@@ -11,9 +10,9 @@
 // Checks #7 (an RFC 3161 token) and #8 (a transparency-log inclusion proof) arise on
 // the commitment view a host serves (typedstandards#166). verify-core checks both
 // offline, and check #8 checks that the carried entry body is this record's entry.
-// A proof that does not hold fails the record (§9.2 checks #7 and #8). `verify` does not give verify-core the view's log entry id, since verify-core
-// would fetch that entry from the log; the log's copy of the entry is reported not
-// checked, and check #8's hash parity (`rekorVerified`) reads null: not confirmed,
+// A proof that does not hold fails the record (§9.2 checks #7 and #8). `verify` does
+// not give verify-core the view's log entry id, since verify-core would fetch that
+// entry from the log; the log's copy of the entry is reported not checked, and check #8's hash parity (`rekorVerified`) reads null: not confirmed,
 // never confirmed or failed.
 
 import {
@@ -142,7 +141,16 @@ const BLOB_REF_REASON: Record<BlobRefVerifyReason, Tier> = {
 // LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS, trust-signal.ts:763, and
 // LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS, trust-signal.ts:750.
 const LIFECYCLE_NODE_ID = { true: 'verified', false: 'alarm' } as const satisfies Record<string, Tier>;
-const LIFECYCLE_SIGNATURE = SIGNATURE;
+// A carried node that names the record and has no signature is not one the signer made
+// (spec §8.8.1), so it reads as one whose signature does not verify.
+const LIFECYCLE_SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
+
+// LIFECYCLE_ATTESTATION_OTHER_RECORD and LIFECYCLE_REINSTATEMENT_UNMATCHED,
+// trust-signal.ts: a carried node that names another record, and a reinstatement that
+// does not name the latest withdrawal before it (spec §8.8.1, §8.10.1). Both are
+// reported and neither moves the status.
+const LIFECYCLE_OTHER_RECORD: Tier = 'attention';
+const LIFECYCLE_REINSTATEMENT_UNMATCHED: Tier = 'attention';
 
 // ATTESTATION_AUTHORIZATION_SIGNALS, trust-signal.ts (typedstandards#113 G0 D6 as
 // corrected). A carried lifecycle node's signer reads `authorized`,
@@ -186,8 +194,8 @@ const SIGNER_IDENTITY: Record<SignerIdentityCheckStatus, Tier> = {
   key_derived_mismatch: 'alarm',
 };
 
-// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts:912, except `captureMethod_unknown`:
-// alarm here (§9.2 check #15), attention there. The parity test names this difference.
+// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts: a value outside the profile's
+// vocabulary rejects the record (spec §9.2 check #15).
 const CAPTURE_METHOD_VOCAB: Record<CaptureMethodVocabStatus, Tier> = {
   ok: 'verified',
   captureMethod_unknown: 'alarm',
@@ -213,7 +221,7 @@ const SYSTEM_PROMPT: Record<SystemPromptStatus, Tier> = {
 
 /**
  * The tables under the site's own export names, for the test that compares them with
- * trust-signal.ts tier by tier and names where they differ.
+ * trust-signal.ts tier by tier.
  */
 export const SITE_TABLES = {
   ENVELOPE_INTEGRITY_VERIFIED: ENVELOPE_INTEGRITY.verified,
@@ -230,6 +238,8 @@ export const SITE_TABLES = {
   BLOB_REF_REASON_SIGNALS: BLOB_REF_REASON,
   LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: LIFECYCLE_NODE_ID,
   LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS: LIFECYCLE_SIGNATURE,
+  LIFECYCLE_ATTESTATION_OTHER_RECORD: LIFECYCLE_OTHER_RECORD,
+  LIFECYCLE_REINSTATEMENT_UNMATCHED,
   ATTESTATION_AUTHORIZATION_SIGNALS: ATTESTATION_AUTHORIZATION,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS: LIFECYCLE_MISSING_FIELD,
   TYPE_RESOLUTION_SIGNALS: TYPE_RESOLUTION,
@@ -320,7 +330,7 @@ export function readingsOf(
     const field = `lifecycleAttestations[${i}]`;
     if (entry.node['targetNodeId'] !== packageHash) {
       // verifyLifecycleChain leaves such a node out of this record's lifecycle.
-      add('#10', `${field}.targetNodeId`, 'other_record', 'attention');
+      add('#10', `${field}.targetNodeId`, 'other_record', LIFECYCLE_OTHER_RECORD);
       return;
     }
     const verdict = verifyAttestationNode(entry.node, entry.nodeId, entry.signature ?? null);
@@ -332,6 +342,9 @@ export function readingsOf(
     if (target && lifecycleNode && verdict.nodeIdMatches && verdict.signatureValid === true) {
       const check = checkAttestationNode(entry, { target });
       add('#10', `${field}.signer`, check.status, ATTESTATION_AUTHORIZATION[check.status]);
+    }
+    if (result.lifecycle?.unmatchedReinstatements?.includes(entry.nodeId)) {
+      add('#10', `${field}.priorWithdrawalNodeId`, 'reinstatement_unmatched', LIFECYCLE_REINSTATEMENT_UNMATCHED);
     }
     // A node in the chain that lacks a required payload field does not move the
     // status (§8.12.3); each field it lacks reads by name, at attention when the node

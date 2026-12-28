@@ -785,7 +785,11 @@ export const LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS: Record<
     detail:
       'A withdrawal or reinstatement claims a signature that does not validate — a forged transition.',
   },
-  null: { tier: 'normal', label: 'Lifecycle event unsigned' },
+  null: {
+    tier: 'alarm',
+    label: 'Lifecycle event unsigned',
+    detail: 'A lifecycle event names this record and carries no signature, so nothing shows that its signer made it.',
+  },
 };
 export const LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: Record<BiStateKey, TrustSignalDescriptor> = {
   true: { tier: 'verified', label: 'Lifecycle event intact' },
@@ -794,6 +798,19 @@ export const LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: Record<BiStateKey, TrustSign
     label: 'Lifecycle event has been altered',
     detail: 'A lifecycle event does not hash to its recorded id — it may have been tampered with.',
   },
+};
+/** A carried event that names another record is set aside (spec §8.8.1): reported, and
+ *  no part of this record's lifecycle. */
+export const LIFECYCLE_ATTESTATION_OTHER_RECORD: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Lifecycle event names another record',
+  detail: 'A lifecycle event carried with this record names a different record, so it was set aside and does not change the status.',
+};
+/** A reinstatement lifts only the withdrawal it names (spec §8.10.1). */
+export const LIFECYCLE_REINSTATEMENT_UNMATCHED: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Reinstatement does not name the latest withdrawal',
+  detail: 'A reinstatement from the publisher does not name the latest withdrawal before it, so it does not change the status.',
 };
 export const LIFECYCLE_ATTESTATION_SIGNER_MATCH_SIGNALS: Record<
   BiStateKey,
@@ -1031,15 +1048,11 @@ export const CAPTURE_METHOD_VOCAB_SIGNALS: Record<
   TrustSignalDescriptor
 > = {
   ok: { tier: 'verified', label: 'Capture method recognized for this profile' },
-  // The sharpest call. The spec says #15 "rejects the node," but the tier governs
-  // how the SIGNAL reads, not conformance (#110 changes no behavior). The
-  // captureMethod label is signature-covered, so an unrecognized value is not an
-  // alteration — it is an unrecognized identifier, like #3 / #12. → Attention.
+  // Spec §9.2 check #15: a value outside the profile's vocabulary rejects the record.
   captureMethod_unknown: {
-    tier: 'attention',
+    tier: 'alarm',
     label: 'Capture method not recognized for this profile',
-    detail:
-      'The capture-method label is not in the vocabulary that this profile declares. The label is signature-covered, so this is an unrecognized value, not an alteration.',
+    detail: 'The capture-method label is not in the vocabulary that this profile declares, and the standard rejects a record whose label is not.',
   },
   producerProfile_bundle_unresolved: {
     tier: 'normal',
