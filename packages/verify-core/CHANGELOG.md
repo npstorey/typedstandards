@@ -55,6 +55,9 @@ statuses named here as failing are the ones `@typedstandards/cli` 0.6.0 and type
   stands**, whatever else is in the chain. No reinstatement lifts it, one that names it included, and no
   supersession replaces it. A `reinstates` with such a `createdAt` lifts nothing, and is listed in
   `unmatchedReinstatements`.
+- **Check #10: a record whose package is not at hand (§8.10.1).** `verifyLifecycleChain` takes `null` for the
+  signer identifier. An attestation then counts when `targetPublicKey` signed it, whatever signer it names, and
+  no other counts. Pass that key only when the record's own signature verifies under it.
 - **Check #10: new fields.** `LifecycleResolution` gains `unmatchedReinstatements`, `failedAttestations` and
   `otherRecordAttestations`, each absent when empty. `verifyAttestationNode` reads an empty `signature` or
   `publicKey` as a signature that fails; `signatureValid` is `null` only when there is no envelope.

@@ -28,6 +28,7 @@
 import {
   verifyRecord,
   validateRegistry,
+  evaluateSignature,
   verifyLifecycleChain,
   evaluateKeyTrust,
   provedTimeOf,
@@ -1116,7 +1117,10 @@ export function buildVerifyInput(
  * `source: 'attestation-chain'` having verified each node itself (hash, signature,
  * reachability). The target signer is the `signer.identifier` of the signed package
  * `pkg`; with none there, no attestation can signer-match, so the status honestly stays
- * active. When the package is not at hand (`pkg` is null), it is the view's copy.
+ * active. When the package is not at hand (`pkg` is null) the signer is not known, and
+ * an attestation counts when the record's own key signed it: the key whose signature
+ * over the package hash verifies (spec §8.10.1). When that signature does not verify,
+ * none counts. The view's `signer` copy is not read.
  *
  * An attestation moves the status only when its signing key is bound to the signer
  * it names (typedstandards#113). What can bind it is passed to verify-core: the
@@ -1131,9 +1135,10 @@ export function resolveCarriedLifecycle(
 ): LifecycleResolution | undefined {
   const carried = commitment.lifecycleAttestations;
   if (!carried || carried.length === 0) return undefined;
-  const targetPublicKey = commitment.signature?.publicKey;
-  const signerIdentifier = pkg ? signerIdentifierOf(pkg) : commitment.signer?.identifier;
-  return verifyLifecycleChain(carried, commitment.packageHash, signerIdentifier ?? '', {
+  const signature = commitment.signature;
+  const signed = pkg || (signature && evaluateSignature(commitment.packageHash, signature.signature, signature.publicKey, signature.algorithm).valid);
+  const targetPublicKey = signed ? signature?.publicKey : undefined;
+  return verifyLifecycleChain(carried, commitment.packageHash, pkg ? (signerIdentifierOf(pkg) ?? '') : null, {
     ...(targetPublicKey ? { targetPublicKey } : {}),
     ...(registry && registryProvenance === 'declared-url' ? { registry, registryProvenance } : {}),
   });

@@ -1,6 +1,7 @@
 // Check #10 counts a lifecycle event by the record's signer, and the record's signer
-// is the one its signed package names (specification §8.8.1). The view's top-level
-// `signer` is the host's copy; it is not read for this when the package is at hand.
+// is the one its signed package names (specification §8.8.1). With no package at hand,
+// an event counts when the key that signed the record signed it (§8.10.1). The view's
+// top-level `signer` is the host's copy, and it is not read for this.
 //
 // Run through the /verify page's own flow in bundle mode, offline. Each bundle is
 // minted here with throwaway keys; nothing is captured.
@@ -36,7 +37,7 @@ const PUBLISHER = party('Example publisher', 'platform:example-publisher');
 const OTHER = party('Another party');
 
 /** A record PUBLISHER signed, carrying one withdrawal of it that `by` signed; `viewSigner` is the view's top-level copy. */
-function bundle(by: Party, viewSigner: Party['signer'] | undefined): string {
+function bundle(by: Party, viewSigner: Party['signer'] | undefined, change: Record<string, unknown> = {}): string {
   const pkg: Record<string, unknown> = {
     type: 'content/analysis/v1',
     signer: PUBLISHER.signer,
@@ -62,6 +63,7 @@ function bundle(by: Party, viewSigner: Party['signer'] | undefined): string {
     signature: PUBLISHER.sign(packageHash),
     ...(viewSigner ? { signer: viewSigner } : {}),
     lifecycleAttestations: [{ node, nodeId, signature: by.sign(nodeId) }],
+    ...change,
   });
 }
 
@@ -86,4 +88,36 @@ test('a withdrawal by the signer the package names moves the status, whatever th
 
 test('a withdrawal by another party does not move the status, whatever the view\'s copy says', async () => {
   for (const [copy, signer] of COPIES) assert.equal(await lifecycleOf(bundle(OTHER, signer)), 'active', `the view names ${copy}`);
+});
+
+/** The same record with its package not at hand. */
+async function withoutPackage(by: Party, viewSigner: Party['signer'] | undefined, change: Record<string, unknown> = {}) {
+  const { result } = await verifyResolved(await resolveInput('bundle', bundle(by, viewSigner, { package: undefined, ...change })));
+  assert.equal(result.envelopeIntegrity.status, 'unavailable');
+  assert.equal(result.lifecycle.source, 'attestation-chain');
+  return { status: result.lifecycle.status, signatureValid: result.signatureValid };
+}
+
+test('with no package at hand, a withdrawal the record\'s own key signed moves the status, whatever the view\'s copy says', async () => {
+  for (const [copy, signer] of COPIES) {
+    assert.deepEqual(await withoutPackage(PUBLISHER, signer), { status: 'withdrawn', signatureValid: true }, `the view names ${copy}`);
+  }
+});
+
+test('with no package at hand, a withdrawal another key signed does not move the status, whatever the view\'s copy says', async () => {
+  for (const [copy, signer] of COPIES) {
+    assert.deepEqual(await withoutPackage(OTHER, signer), { status: 'active', signatureValid: true }, `the view names ${copy}`);
+  }
+});
+
+test('with no package at hand, no event counts for a record whose own signature does not verify', async () => {
+  const { signature } = PUBLISHER.sign('e'.repeat(64));
+  const { publicKey, kid, algorithm } = PUBLISHER.sign('');
+  for (const [copy, signer] of COPIES) {
+    assert.deepEqual(
+      await withoutPackage(PUBLISHER, signer, { signature: { algorithm, publicKey, kid, signature } }),
+      { status: 'active', signatureValid: false },
+      `the view names ${copy}`,
+    );
+  }
 });

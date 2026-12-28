@@ -331,3 +331,33 @@ test('an entry that names another record is set aside, whether or not it holds',
     assert.equal(r.status, 'active');
   }
 });
+
+// §8.10.1, "signer-matched": with the package not at hand no signer is known, and an
+// attestation counts by the record's own key.
+test('with no signer identifier, an attestation counts when the record\'s own key signed it', () => {
+  const otherSeed = SEED.map((b) => b ^ 0xff);
+  const targetPublicKey = rawToSpkiB64(ed25519.getPublicKey(SEED));
+  const w = { type: ATTESTATION_WITHDRAWS, createdAt: '2026-06-01T00:00:00.000Z', reason: 'a stated reason' };
+  const read = (carried: CarriedLifecycleNode[], binding = { targetPublicKey } as { targetPublicKey?: string }) =>
+    verifyLifecycleChain(carried, CONTENT_NODE_ID, null, binding);
+
+  const own = buildAttestation(w);
+  assert.equal(read([own]).status, 'withdrawn');
+  assert.equal(read([own]).chain[0].signerMatchesTarget, true);
+  assert.equal(read([buildAttestation({ ...w, signer: OUTSIDER })]).status, 'withdrawn', 'the key decides, whatever signer the node names');
+
+  const other = read([buildAttestation({ ...w, seed: otherSeed })]);
+  assert.equal(other.status, 'active', 'another key');
+  assert.equal(other.chain.length, 1, 'surfaced in the chain');
+  assert.equal(other.chain[0].signerMatchesTarget, false);
+  assert.equal(read([own], {}).status, 'active', 'no key supplied for the record');
+
+  // The other conditions stay.
+  assert.equal(read([buildAttestation({ ...w, reason: undefined })]).status, 'active', 'a required field absent');
+  assert.equal(read([buildAttestation({ ...w, targetNodeId: 'b'.repeat(64) })]).status, 'active', 'another record');
+  assert.equal(read([{ ...own, nodeId: 'c'.repeat(64) }]).failedAttestations?.length, 1, 'another nodeId');
+  const lift = (priorWithdrawalNodeId: string) =>
+    buildAttestation({ type: ATTESTATION_REINSTATES, createdAt: '2026-06-02T00:00:00.000Z', reason: 'restored', priorWithdrawalNodeId });
+  assert.equal(read([own, lift(own.nodeId)]).status, 'active', 'a reinstatement that names it');
+  assert.equal(read([own, lift('d'.repeat(64))]).status, 'withdrawn', 'one that names another');
+});

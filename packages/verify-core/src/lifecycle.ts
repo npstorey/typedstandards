@@ -81,7 +81,8 @@ export interface LifecycleAttestationView {
    *  elsewhere. */
   keyBound?: boolean;
   /** Set by `verifyLifecycleChain`: the node's `signer.identifier` equals the
-   *  target's, whether or not its key is bound. Absent on views built elsewhere. */
+   *  target's, whether or not its key is bound; or, where the target's signer is not
+   *  known, the target's own key signed the node. Absent on views built elsewhere. */
   namesTarget?: boolean;
   /** Set by `verifyLifecycleChain`: each payload field §8.12.1 requires of the
    *  node's sub-type (`ATTESTATION_REQUIRED_FIELDS`) that the node lacks (absent,
@@ -414,6 +415,11 @@ function isKeyBound(
  *     `binding.registryProvenance` is `declared-url` and it lists the node's
  *     `(kid, publicKey)` under that identifier, read by the rules of checks #5 and
  *     #14. A registry carried in a bundle, or with no stated provenance, never binds.
+ * When the target's package is not at hand its signer is not known, and the caller
+ * passes `null` for `targetSignerIdentifier` (spec §8.10.1). A surviving node is then
+ * signer-matched when `binding.targetPublicKey` signed it, whatever signer it names,
+ * and no other is. The caller passes that key only when the record's own signature
+ * over `contentNodeId` verifies under it.
  * Each view records `namesTarget` (the identifiers are equal) beside `keyBound`, so a
  * reader can tell a third party's node from one that names the publisher under a key
  * not bound to it.
@@ -428,7 +434,7 @@ function isKeyBound(
 export function verifyLifecycleChain(
   carried: CarriedLifecycleNode[],
   contentNodeId: string,
-  targetSignerIdentifier: string,
+  targetSignerIdentifier: string | null,
   binding: LifecycleKeyBinding = {},
 ): LifecycleResolution {
   const views: LifecycleAttestationView[] = [];
@@ -453,13 +459,12 @@ export function verifyLifecycleChain(
 
     const signer = entry.node['signer'] as SignerIdentity | undefined;
     const metadata = entry.node['metadata'] as Record<string, unknown> | undefined;
-    const keyBound = isKeyBound(
-      entry.node,
-      entry.signature?.publicKey ?? '',
-      pickString(entry.signature?.kid),
-      binding,
-    );
-    const namesTarget = !!signer && signer.identifier === targetSignerIdentifier;
+    const publicKey = entry.signature?.publicKey ?? '';
+    // With no signer known, the record's own key decides (§8.10.1).
+    const byRecordKey =
+      targetSignerIdentifier === null && !!binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey);
+    const keyBound = byRecordKey || isKeyBound(entry.node, publicKey, pickString(entry.signature?.kid), binding);
+    const namesTarget = byRecordKey || (!!signer && signer.identifier === targetSignerIdentifier);
     const missingFields = missingRequiredFields(entry.node, type);
     views.push({
       nodeId: entry.nodeId,

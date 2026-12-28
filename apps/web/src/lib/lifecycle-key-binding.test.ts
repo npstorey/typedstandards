@@ -15,6 +15,8 @@ import { resolveCarriedLifecycle, verifyResolved, type Commitment, type Resolved
 
 const SIGNER = { bindingTier: 'platform', identifier: 'platform:example-publisher', displayName: 'Example publisher' };
 const PACKAGE_HASH = 'd'.repeat(64);
+/** The part of the record's package check #10 reads. */
+const PACKAGE = { signer: SIGNER };
 
 interface Key {
   publicKey: string;
@@ -79,7 +81,7 @@ const REGISTRY_LISTING_OTHER_KEY: TrustRegistry = {
 function resolvedWith(commitment: Commitment, registryProvenance: TrustRegistryProvenance): ResolvedInput {
   return {
     commitment,
-    pkg: null,
+    pkg: PACKAGE,
     registry: REGISTRY_LISTING_OTHER_KEY,
     directory: 'not_fetched',
     sources: {
@@ -93,13 +95,13 @@ function resolvedWith(commitment: Commitment, registryProvenance: TrustRegistryP
 }
 
 test('resolveCarriedLifecycle: a withdrawal signed by the record\'s own key reads withdrawn', () => {
-  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(RECORD_KEY), null);
+  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(RECORD_KEY), PACKAGE);
   assert.equal(r?.status, 'withdrawn');
   assert.equal(r?.chain[0].keyBound, true);
 });
 
 test('resolveCarriedLifecycle: a withdrawal signed by an unbound key naming the record\'s identifier reads active', () => {
-  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(OTHER_KEY), null);
+  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(OTHER_KEY), PACKAGE);
   assert.equal(r?.chain.length, 1, 'surfaced in the chain');
   assert.equal(r?.chain[0].keyBound, false);
   assert.equal(r?.status, 'active');
