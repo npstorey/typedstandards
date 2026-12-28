@@ -3,7 +3,7 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## 0.1.7 — 2026-12-27
+## 0.1.7 — 2026-12-28
 
 **A patch**: no export changes, and `build` writes what it wrote.
 

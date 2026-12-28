@@ -229,6 +229,11 @@ does not have the withdrawals, so it cannot check the pointer. `view` and `verif
 names another node reads `reinstatement_unmatched`, and the status does not move. One whose
 `targetNodeId` names another record changes nothing for this one.
 
+**A `createdAt` that cannot be read**, because it is absent or is not an RFC 3339 date-time.
+A withdrawal by the record's own signer with such a date stands: no `reinstates` lifts it, one
+that names it included, and no `supersedes` replaces it. A `reinstates` with such a date lifts
+nothing and reads `reinstatement_unmatched`.
+
 ### `view`
 
 ```sh
