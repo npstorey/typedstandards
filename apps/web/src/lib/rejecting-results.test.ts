@@ -90,3 +90,19 @@ test('check #4: a contentHash whose sha256 is not a string fails the record, and
   assert.deepEqual(read(await shown(bundle), '4'), { row: 'verified', fails: false }, 'as captured');
   assert.deepEqual(read(await shown({ ...bundle, package: { ...pkg, contentHash: { sha256: 5 } } }), '4'), { row: 'alarm', fails: true });
 });
+
+test('check #2: a record supplied with no signature is rejected, under the headline "Not signed"', async () => {
+  const { signature, ...unsigned } = captured('q15-d67b8e');
+  assert.ok(signature);
+  const { package: _package, packageUrl: _packageUrl, ...noPackage } = unsigned;
+  for (const [what, bundle] of Object.entries({ 'no member': unsigned, null: { ...unsigned, signature: null }, 'no package either': noPackage })) {
+    const { verdict, rows } = await shown(bundle);
+    assert.equal(verdict.headline, 'Not signed', what);
+    assert.equal(verdict.tier, 'alarm', what);
+    assert.match(verdict.detail ?? '', /^No signature was supplied/, what);
+    const row = rows.find((r) => r.num === '2')!;
+    assert.equal(row.signal.label, 'Not signed', what);
+    assert.equal(row.signal.tier, 'alarm', what);
+    assert.match(row.signal.detail ?? '', /^No signature was supplied/, what);
+  }
+});

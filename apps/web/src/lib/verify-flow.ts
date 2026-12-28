@@ -2012,7 +2012,8 @@ export interface Verdict {
  * Roll the per-check verdicts into one headline (P5 glance layer). An alarm on any
  * load-bearing integrity check fails the package; a fully-green signed core
  * verifies; a signed-but-intact package with unconfirmed elements reads as
- * "verified, with caveats"; an unsigned package reads calm.
+ * "verified, with caveats"; one supplied with no signature is rejected, under its own
+ * headline, "Not signed" (specification §9.1.1, row #2).
  *
  * Envelope integrity is TRI-STATE (#21): only `altered` (bytes present, hash
  * MISMATCHES) alarms. Content that is `unavailable` — private by design, or simply
@@ -2094,9 +2095,9 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
 
   if (result.signatureValid === null && !result.hasSigning) {
     return {
-      tier: 'normal',
+      tier: 'alarm',
       headline: 'Not signed',
-      detail: 'This package carries no signature, so there is nothing to verify cryptographically.',
+      detail: 'No signature was supplied with this record, so it is rejected.',
     };
   }
 

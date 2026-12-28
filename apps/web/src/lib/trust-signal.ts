@@ -199,9 +199,9 @@ export const SIGNATURE_SIGNALS: Record<TriStateKey, TrustSignalDescriptor> = {
     detail: 'The signature could not be validated against the signing key.',
   },
   null: {
-    tier: 'normal',
+    tier: 'alarm',
     label: 'Not signed',
-    detail: 'This package carries no cryptographic signature.',
+    detail: 'No signature was supplied, so the record is rejected.',
   },
 };
 

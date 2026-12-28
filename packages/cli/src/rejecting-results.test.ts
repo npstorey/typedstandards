@@ -17,7 +17,7 @@ const REJECTS: Record<string, Partial<Record<keyof typeof SITE_TABLES, readonly 
     ENVELOPE_INTEGRITY_CONTENT_PRIVATE: [],
     ENVELOPE_INTEGRITY_UNAVAILABLE: [],
   },
-  '#2': { SIGNATURE_SIGNALS: ['false'] },
+  '#2': { SIGNATURE_SIGNALS: ['false', 'null'] },
   '#3': { CONTENT_CANONICALIZATION_SIGNALS: [] },
   '#4': { CONTENT_HASH_SIGNALS: ['content_hash_mismatch'] },
   '#5': { KEY_TRUST_SIGNALS: ['revoked', 'deprecated_invalid', 'unknown_status', 'unknown_key'] },

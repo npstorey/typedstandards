@@ -56,7 +56,7 @@ const ENVELOPE_INTEGRITY = {
 } as const satisfies Record<string, Tier>;
 
 // SIGNATURE_SIGNALS, trust-signal.ts:185.
-const SIGNATURE = { true: 'verified', false: 'alarm', null: 'normal' } as const satisfies Record<string, Tier>;
+const SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
 
 // CONTENT_CANONICALIZATION_SIGNALS, trust-signal.ts:207.
 const CONTENT_CANONICALIZATION: Record<ContentCanonicalizationStatus, Tier> = {
