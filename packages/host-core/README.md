@@ -142,7 +142,10 @@ served registry is read as the file a verifier fetches from the declared
 `trustRegistryUrl`. A record is `ok` when:
 
 - #1 reads `verified` and #2 `true`;
-- no check reads alarm, and #5 reads `active` when a registry is served;
+- no check rejects it, by verify-core's `rejectingChecks` (specification §9.1.1), and #5
+  reads `active` when a registry is served. The timestamp and the log proof the view
+  carries are checked offline (#7, #8): one that does not hold for the record fails it,
+  and one that is absent, incomplete or not confirmed does not;
 - every carried attestation targets the record, is intact and validly signed;
 - the status the carried attestations give equals the index's;
 - the index's `packageHash`, `createdAt`, `type` and `signer` are the bundle's, the

@@ -3,6 +3,17 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- **`verify` reads checks #7 and #8**: the `rfc3161Timestamp`, `rekorInclusionProof` and `rekorEntryBody` a
+  served view carries are checked offline. One that does not hold for its record fails it, with a line such as
+  `#7 rfc3161 failed (imprint_mismatch)` or `#8 rekorCheck failed (root_mismatch)`; one that is absent,
+  incomplete or not confirmed does not. A timestamp or an entry body that is present, not null and not a string
+  fails the record with a line that names the member. `verify` still sends no request, so a view's `rekorEntryId`
+  is not looked up.
+- The statuses that fail a record are read from verify-core's `rejectingChecks`, the table of specification
+  §9.1.1. The stricter rules stay: #1 reads `verified`, #2 `true`, and #5 `active` when a registry is served.
+
 ## 0.1.7 — 2026-12-28
 
 **A patch**: no export changes, and `build` writes what it wrote. `verify` can now fail a served record on

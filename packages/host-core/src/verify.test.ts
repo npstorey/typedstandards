@@ -242,3 +242,76 @@ test('verify: an index whose version is not 1 is refused, not read under v1\'s r
   }
   await assert.rejects(verifyServed(withEdited<JsonObject>(served, INDEX_PATH, (i) => { i['version'] = 2; })), refused);
 });
+
+// Checks #7 and #8 read the proofs a view carries. The fixture's 52 views carry none,
+// so each case below adds one to `core`'s view, which is not signed content. The log
+// proof is another record's: apps/web/src/lib/__fixtures__/q15-255b8e.json (its README
+// gives the capture), read by path at run time.
+
+const CAPTURED = JSON.parse(readFileSync(new URL('../../../apps/web/src/lib/__fixtures__/q15-255b8e.json', import.meta.url), 'utf8')) as JsonObject;
+
+const withProofs = (proofs: JsonObject): Promise<VerifyReport> =>
+  verifyServed(withEdited<JsonObject>(loadDir(EXPECTED), CORE, (b) => { Object.assign(b, proofs); }));
+
+test('verify: a carried timestamp that does not hold for its record fails it on #7', async () => {
+  const report = await withProofs({ rfc3161Timestamp: 'AAAA' });
+  assertOneFailure(report, 'core', '  FAIL  active     core: #7 rfc3161 failed (parse_error)');
+  const other = await withProofs({ rfc3161Timestamp: CAPTURED['rfc3161Timestamp'] });
+  assertOneFailure(other, 'core', '  FAIL  active     core: #7 rfc3161 failed (imprint_mismatch)');
+  assert.deepEqual(other.fetch, { global: 0, injected: 0 });
+});
+
+test('verify: a carried log proof that does not hold for its record fails it on #8, with no fetch', async () => {
+  const { rekorEntryId, rekorInclusionProof, rekorEntryBody } = CAPTURED;
+  const report = await withProofs({ rekorEntryId, rekorInclusionProof, rekorEntryBody });
+  assertOneFailure(report, 'core', '  FAIL  active     core: #8 rekorCheck failed (entry_not_this_record)');
+  assert.deepEqual(report.fetch, { global: 0, injected: 0 });
+});
+
+test('verify: a proof that is absent, null, empty or incomplete fails nothing', async () => {
+  for (const proofs of [
+    { rfc3161Timestamp: null, rekorEntryId: null, rekorInclusionProof: null, rekorEntryBody: null },
+    { rfc3161Timestamp: '', rekorInclusionProof: '', rekorEntryBody: '' },
+    { rekorInclusionProof: '{}', rekorEntryBody: CAPTURED['rekorEntryBody'] },
+    { rekorEntryId: CAPTURED['rekorEntryId'] },
+  ]) {
+    const report = await withProofs(proofs);
+    assert.equal(report.ok, true, `${JSON.stringify(proofs).slice(0, 120)}: ${lineOf(report, 'core')}`);
+    assert.deepEqual(report.fetch, { global: 0, injected: 0 });
+  }
+});
+
+test('verify: a timestamp or a log entry body that is not a string fails its record by name', async () => {
+  for (const field of ['rfc3161Timestamp', 'rekorEntryBody']) {
+    for (const value of [5, {}, ['AAAA'], false]) {
+      const report = await withProofs({ [field]: value });
+      assertOneFailure(report, 'core', `  FAIL  active     core: ${field} must be a string or null`);
+    }
+  }
+});
+
+test('verify: each status §9.1.1 rejects fails its record, by verify-core\'s table', async () => {
+  // `core`'s result with one status changed; #1, #2, #5 and #10 have stricter rules, above.
+  const changes: Array<[object, string]> = [
+    [{ contentHash: { status: 'content_hash_mismatch' } }, '#4 contentHash content_hash_mismatch'],
+    [{ signingKeyIdConsistency: { status: 'signingKeyId_mismatch' } }, '#6 signingKeyIdConsistency signingKeyId_mismatch'],
+    [{ rekorCheck: { status: 'failed', reason: 'root_mismatch' } }, '#8 rekorCheck failed (root_mismatch)'],
+    [{ blobRefs: [{ field: 'output', ok: false, reason: 'size_mismatch' }] }, '#9 blobRefs.output size_mismatch'],
+    [{ signerIdentity: { status: 'key_derived_mismatch' } }, '#14 signerIdentity key_derived_mismatch'],
+    [{ captureMethodVocab: { status: 'captureMethod_unknown' } }, '#15 captureMethodVocab captureMethod_unknown'],
+    [
+      { captureMethodVocab: { status: 'captureMethod_unknown' }, keyTrust: { status: 'revoked', verified: false }, contentHash: { status: 'content_hash_mismatch' } },
+      '#4 contentHash content_hash_mismatch; #5 keyTrust revoked; #15 captureMethodVocab captureMethod_unknown',
+    ],
+  ];
+  const core = JSON.parse(text(loadDir(EXPECTED).get(CORE))) as { packageHash: string };
+  for (const [change, line] of changes) {
+    const report = await verifyServed(loadDir(EXPECTED), {
+      verifyRecord: async (input, deps) => {
+        const result = await verifyRecord(input, deps);
+        return input.packageHash === core.packageHash ? ({ ...result, ...change } as typeof result) : result;
+      },
+    });
+    assertOneFailure(report, 'core', `  FAIL  active     core: ${line}`);
+  }
+});
