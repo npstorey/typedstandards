@@ -129,6 +129,10 @@ export interface LifecycleResolution {
   /** Set by `verifyLifecycleChain`: the entries that do not name this record. Reported;
    *  they reject nothing. Absent when there is none. */
   otherRecordAttestations?: OtherRecordAttestation[];
+  /** Set by `verifyLifecycleChain`: how many entries carry no attestation node (the entry
+   *  or its `node` is null, or is missing). They name no record, so they are set aside:
+   *  reported, and they reject nothing. Absent when there is none. */
+  entriesWithoutNode?: number;
   // Convenience fields for rendering, populated from whichever source won.
   withdrawnAt?: string;
   withdrawnReason?: string;
@@ -355,6 +359,20 @@ export interface LifecycleKeyBinding {
   registryProvenance?: TrustRegistryProvenance;
 }
 
+/**
+ * The attestations a caller passed cannot be read: the carried list is not an array, or
+ * the one attestation to check has no `node`.
+ */
+export class MalformedAttestationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MalformedAttestationError';
+  }
+}
+
+/** Whether a carried entry holds an attestation node at all. */
+const holdsNode = (entry: CarriedLifecycleNode | null | undefined): boolean => entry?.node !== undefined && entry.node !== null;
+
 function pickString(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
@@ -405,7 +423,9 @@ function isKeyBound(
  * cannot move the status). One that names another record is set aside, in
  * `otherRecordAttestations`. One that names this record and fails integrity or its
  * signature, or carries none, is in `failedAttestations`, and any such entry rejects
- * the record (spec §8.8.1, §9.2 check #10). A surviving node is signer-matched only when its
+ * the record (spec §8.8.1, §9.2 check #10). An entry that carries no node names no record:
+ * it is set aside and counted in `entriesWithoutNode`. A `carried` that is not an array
+ * throws `MalformedAttestationError`. A surviving node is signer-matched only when its
  * `signer.identifier` equals the target's AND its signing key is bound to that
  * identifier (`keyBound`), by what `binding` supplies:
  *   - a key-derived identifier (`did:key:`) binds by derivation from the node's own
@@ -440,7 +460,13 @@ export function verifyLifecycleChain(
   const views: LifecycleAttestationView[] = [];
   const failedAttestations: FailedLifecycleAttestation[] = [];
   const otherRecordAttestations: OtherRecordAttestation[] = [];
+  let entriesWithoutNode = 0;
+  if (!Array.isArray(carried)) throw new MalformedAttestationError('the carried attestations are not an array');
   for (const entry of carried) {
+    if (!holdsNode(entry)) {
+      entriesWithoutNode += 1;
+      continue;
+    }
     const type = pickString(entry.node['type']) ?? '';
     // Reachability: the attestation must reference THIS content node.
     const targetNodeId = pickString(entry.node['targetNodeId']);
@@ -489,6 +515,7 @@ export function verifyLifecycleChain(
     ...resolveLifecycleFromChain(views),
     ...(failedAttestations.length > 0 ? { failedAttestations } : {}),
     ...(otherRecordAttestations.length > 0 ? { otherRecordAttestations } : {}),
+    ...(entriesWithoutNode > 0 ? { entriesWithoutNode } : {}),
   };
 }
 
@@ -615,12 +642,14 @@ function missingRequiredFields(node: Record<string, unknown>, type: string): str
  *      - any-with-binding (`corroborates`, `contradicts`) needs the key bound and a
  *        `signer.bindingTier` in `BINDING_TIERS`.
  * It also names each required §8.12.1 payload field the node lacks. Pure; it moves
- * no status: `resolveLifecycleFromChain` alone derives the lifecycle.
+ * no status: `resolveLifecycleFromChain` alone derives the lifecycle. An argument that
+ * carries no node throws `MalformedAttestationError`.
  */
 export function checkAttestationNode(
   carried: CarriedLifecycleNode,
   context: AttestationCheckContext = {},
 ): AttestationCheck {
+  if (!holdsNode(carried)) throw new MalformedAttestationError('there is no attestation node to check');
   const node = carried.node;
   const type = pickString(node['type']) ?? '';
   const rule = Object.hasOwn(ATTESTATION_AUTHORIZATION_RULES, type) ? ATTESTATION_AUTHORIZATION_RULES[type] : null;

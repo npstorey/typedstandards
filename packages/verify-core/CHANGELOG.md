@@ -20,6 +20,9 @@ in).
   with an entry that is null or undefined, throws `MalformedRegistryError`, whose message names
   `validateRegistry`. `verifyRecord` and the other functions that look a key up throw the same error. An entry
   of another wrong shape lists no key.
+- **Check #10: an entry with no attestation node is set aside and counted.** `verifyLifecycleChain` gives the
+  count as `entriesWithoutNode` (absent when there is none); the other entries are read as before. A list that
+  is not an array, and a call to `checkAttestationNode` with no node, throw `MalformedAttestationError`.
 - `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
   verify, as `REKOR_REASON_STATUS` does for check #8.
 
