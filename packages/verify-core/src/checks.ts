@@ -124,8 +124,8 @@ export interface ContentHashCheck {
   matched?: string;
   /** The multihash digest set the verifier reports for the package. For pre-v0.1
    *  packages this is the legacy external single-SHA-256 relabeled as
-   *  `{ sha256: <hex> }` per §8.2. */
-  contentHash?: Record<string, string>;
+   *  `{ sha256: <hex> }` per §8.2. A member's value is as the package states it. */
+  contentHash?: Record<string, unknown>;
 }
 
 /** Multihash algorithms this verifier can recompute today (spec §8.2 lists

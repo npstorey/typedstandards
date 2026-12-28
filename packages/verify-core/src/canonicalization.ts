@@ -9,8 +9,9 @@
 // was published under regardless of where the check runs.
 //
 // The §8.2 detection rule routes each package to its chain: a package whose
-// `contentHash` is a multihash object is a v0.1 package on the JCS chain;
-// absence marks a pre-v0.1 package on the legacy `JSON.stringify` chain.
+// `contentHash` is a JSON object is a v0.1 package on the JCS chain; one with no
+// `contentHash`, or a value that is not an object, is a pre-v0.1 package on the legacy
+// `JSON.stringify` chain.
 
 import canonicalize from 'canonicalize';
 import { sha256Hex } from './primitives.ts';
@@ -112,27 +113,20 @@ export function jcs(value: unknown): string {
 }
 
 /**
- * §8.2 detection rule: a package whose `contentHash` is embedded as a multihash
- * OBJECT (keyed by lowercase algorithm name, hex-string values) is a v0.1
- * package on the JCS chain. Absence — or an external single-SHA-256 hex string
- * carried out of band on the DB row — marks a pre-v0.1 package on the legacy
- * `JSON.stringify` chain.
+ * §8.2 detection rule: a package whose `contentHash` is a JSON object is a v0.1
+ * package on the JCS chain, whatever the object holds, an empty one included. Absence,
+ * or a value that is not an object (a hex string, an array), marks a pre-v0.1 package
+ * on the legacy `JSON.stringify` chain. What the members hold is check #4's to read.
  */
-export function isMultihashContentHash(
-  value: unknown,
-): value is Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const entries = Object.entries(value as Record<string, unknown>);
-  return entries.length > 0 && entries.every(([, v]) => typeof v === 'string');
+export function isMultihashContentHash(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
  * The envelope hash for a package, routed by the §8.2 detection rule:
- *   - v0.1 (multihash `contentHash` present) → SHA-256 of the RFC 8785 JCS
+ *   - v0.1 (`contentHash` is an object) → SHA-256 of the RFC 8785 JCS
  *     canonicalization of the unsigned envelope.
- *   - pre-v0.1 (no multihash `contentHash`) → SHA-256 of the legacy
+ *   - pre-v0.1 (no `contentHash`, or one that is not an object) → SHA-256 of the legacy
  *     insertion-order `JSON.stringify`, preserving byte-identical verification
  *     of every package published before the JCS switch.
  *
@@ -161,8 +155,9 @@ export function computeEnvelopeHash(pkg: Record<string, unknown>): string {
  *
  *   - legacy-json/v1        → the canonical-JSON package with `contentHash`
  *     (and the sig envelope, which lives off-package here) omitted.
- *   - dathere-ag-jupyter/v1 → the executed notebook object
- *     (`extensions["org.civicaitools.notebook"]` and its rendered outputs).
+ *   - dathere-ag-jupyter/v1 → the RFC 8785 form of the whole value of
+ *     `extensions["org.civicaitools.notebook"]` as it stands in the package: every
+ *     member, nothing added. When the value is a BlobRef, that is the BlobRef object.
  *   - raw-bytes/v1          → the UTF-8 bytes of an inline string `output`.
  *     An `output` that is not a string (a BlobRef, whose bytes live outside the
  *     package) throws here: those bytes have to be obtained first, which is what

@@ -1721,13 +1721,10 @@ export function buildCheckRows(
     const math: MathLine[] = [];
     if (ch.algorithms?.length) math.push({ label: 'Algorithms', value: ch.algorithms.join(', ') });
     if (ch.matched) math.push({ label: 'Matched', value: ch.matched });
-    if (ch.contentHash?.sha256)
-      math.push({
-        label: 'contentHash.sha256',
-        value: truncMiddle(ch.contentHash.sha256),
-        mono: true,
-        full: ch.contentHash.sha256,
-      });
+    const sha256 = ch.contentHash?.['sha256'];
+    if (typeof sha256 === 'string' && sha256) {
+      math.push({ label: 'contentHash.sha256', value: truncMiddle(sha256), mono: true, full: sha256 });
+    }
     rows.push(checkRow('4', math));
   }
 

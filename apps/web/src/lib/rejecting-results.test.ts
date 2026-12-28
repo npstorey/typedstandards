@@ -83,3 +83,10 @@ test('check #10: a reinstatement with no withdrawal before it to lift is reporte
   assert.deepEqual(read(p, '10'), { row: 'attention', fails: false });
   assert.ok(p.rows.find((r) => r.num === '10')!.math.some((m) => m.label === 'Reinstatement set aside' && m.full === reinstatement['nodeId']));
 });
+
+test('check #4: a contentHash whose sha256 is not a string fails the record, and the page still reads it', async () => {
+  const bundle = captured('q15-d67b8e');
+  const pkg = bundle['package'] as Json;
+  assert.deepEqual(read(await shown(bundle), '4'), { row: 'verified', fails: false }, 'as captured');
+  assert.deepEqual(read(await shown({ ...bundle, package: { ...pkg, contentHash: { sha256: 5 } } }), '4'), { row: 'alarm', fails: true });
+});
