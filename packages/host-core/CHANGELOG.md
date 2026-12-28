@@ -13,6 +13,8 @@ refer to the Typed Standards specification §9.2 verification sequence.
   is not looked up.
 - The statuses that fail a record are read from verify-core's `rejectingChecks`, the table of specification
   §9.1.1. The stricter rules stay: #1 reads `verified`, #2 `true`, and #5 `active` when a registry is served.
+- `build` names each bundle or registry at its paths that is not part of the build, on a `LEFT` line. It still
+  deletes nothing and exits 0; `check` fails on the same files, as before.
 
 ## 0.1.7 — 2026-12-28
 

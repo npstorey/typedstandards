@@ -64,8 +64,9 @@ is served.
 | `.well-known/typed-publisher.json` | The registry: one key, the signer's, `active` from the earliest `createdAt` among the records. |
 | `records.json` | The index, version 1. |
 
-`build` overwrites these paths and deletes nothing: `check` reports a served bundle
-the manifest no longer lists.
+`build` overwrites these paths and deletes nothing. It names each file at these paths
+that it did not write, such as a bundle the manifest no longer lists; `check` fails on
+the same files.
 
 **No `lifecycle` summary.** A bundle carries the signed attestations and
 no summary of them. A summary can come later as a host-core minor: a rebuild of the
@@ -121,7 +122,8 @@ typedstandards-host verify [--out docs]
 typedstandards-host links  [--out docs] [--theme light|dark]
 ```
 
-- `build` builds in memory and writes the served files.
+- `build` builds in memory and writes the served files. A `LEFT` line names each bundle
+  or registry that was there and is not part of the build; the exit code stays 0.
 - `check` builds in memory and compares with `--out` byte for byte: every built
   file must be served unchanged, and no other bundle, registry or index served.
 - `verify` verifies every record `records.json` lists, offline (below).
