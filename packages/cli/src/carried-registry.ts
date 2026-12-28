@@ -47,6 +47,7 @@ export function readCarriedRegistry(carried: unknown, record: CarriedRegistryRec
   const registry = validateRegistry(carried);
   if (!registry) return { notes: [`${REGISTRY} is not a list of keys, so it is not used`] };
   const { publicKey } = record.signature;
+  // `checkSignature` admits a string or null: null and "" say the envelope has no kid.
   const kid = record.signature.kid || undefined;
 
   const trust = evaluateKeyTrust({

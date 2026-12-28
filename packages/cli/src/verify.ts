@@ -170,6 +170,8 @@ export function checkSignature(value: unknown, where: string): VerifySignatureEn
     throw usageError(`${where} must be an object with a signature and a publicKey string`);
   }
   for (const key of ['algorithm', 'kid']) {
+    // A null `kid` says the envelope has none (spec §8.3.1). A null `algorithm` has no meaning there.
+    if (key === 'kid' && value[key] === null) continue;
     if (key in value && typeof value[key] !== 'string') throw usageError(`${where}.${key} must be a string`);
   }
   return value as unknown as VerifySignatureEnvelope;
@@ -259,8 +261,9 @@ function withoutHostFlags(value: unknown, where: string): unknown {
   return node;
 }
 
+/** A view's text member; undefined when it is missing or null (spec §9.2 checks #7 and #8). */
 function optionalString(value: JsonObject, key: string): string | undefined {
-  if (!(key in value)) return undefined;
+  if (value[key] === undefined || value[key] === null) return undefined;
   if (typeof value[key] !== 'string') throw usageError(`--input: ${key} must be a string`);
   return value[key];
 }
@@ -276,7 +279,7 @@ function viewProofs(value: JsonObject): { proofs: CarriedProofsInput; rekorEntry
   // either, and tells an incomplete one from one that does not hold.
   const proof = value['rekorInclusionProof'];
   if (typeof proof === 'string' || isObject(proof)) proofs.rekorInclusionProof = proof;
-  else if (proof !== undefined) throw usageError('--input: rekorInclusionProof must be a string or a JSON object');
+  else if (proof !== undefined && proof !== null) throw usageError('--input: rekorInclusionProof must be a string or a JSON object');
   const rekorEntryBody = optionalString(value, 'rekorEntryBody');
   if (rekorEntryBody !== undefined) proofs.rekorEntryBody = rekorEntryBody;
   // Passed as they are: verify-core says which is missing or not of its type, and a log

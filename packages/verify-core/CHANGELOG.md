@@ -23,6 +23,9 @@ in).
 - **Check #10: an entry with no attestation node is set aside and counted.** `verifyLifecycleChain` gives the
   count as `entriesWithoutNode` (absent when there is none); the other entries are read as before. A list that
   is not an array, and a call to `checkAttestationNode` with no node, throw `MalformedAttestationError`.
+- **One rule for an envelope's `kid`.** Missing, `null` and `""` say that the envelope has none; any other value is
+  its `kid`. One that is not a string is in no key document, so check #5 reads `unknown_key` when a document is
+  held. Checks #5, #6, #10 and #14 and the result's `kid` read the same rule.
 - `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
   verify, as `REKOR_REASON_STATUS` does for check #8.
 

@@ -306,3 +306,33 @@ test('an attestation is bound by the entry for its own key, wherever that entry 
   assert.equal(statusUnder(entry({ status: 'retired' })), 'active');
   assert.equal(statusUnder(other), 'active');
 });
+
+// Spec §8.3.1: `kid` is optional. Missing, null and "" say that the envelope has none; any
+// other value is the envelope's `kid`, and one that is no string is in no key document.
+test('a missing, null or empty kid is no kid; any other value is one', async () => {
+  const node = nodeOf(SIGNER, { metadata: { createdAt: '2026-06-02T00:00:00.000Z', signingKeyId: KID } });
+  const packageHash = computeEnvelopeHash(node);
+  const read = async (signature: object) => {
+    const r = await verifyRecord(
+      { package: node, packageHash, signature: signature as { signature: string; publicKey: string } },
+      { registry: documentOf(entry()), registryProvenance: 'declared-url', fetch: noFetch },
+    );
+    return { five: r.keyTrust?.status, six: r.signingKeyIdConsistency?.status, fourteen: r.signerIdentity?.status, kid: r.kid as unknown };
+  };
+  const envelope = sign(packageHash);
+  const none = { five: 'active', six: 'kid_absent', fourteen: 'ok', kid: undefined };
+  assert.deepEqual(await read(envelope), none, 'missing');
+  for (const kid of [undefined, null, '']) assert.deepEqual(await read({ ...envelope, kid }), none, JSON.stringify(kid));
+  assert.deepEqual(await read({ ...envelope, kid: KID }), { five: 'active', six: 'ok', fourteen: 'ok', kid: KID });
+  for (const kid of [0, false, 5, true, {}, [], ' ']) {
+    const other = { five: 'unknown_key', six: 'signingKeyId_mismatch', fourteen: 'no_registry_identity', kid };
+    assert.deepEqual(await read({ ...envelope, kid }), other, JSON.stringify(kid));
+  }
+});
+
+test('the same rule reads the kid of a record signed before v0.1, and of evaluateKeyTrust\'s caller', () => {
+  const node = nodeOf(SIGNER, {}, true);
+  const read = (kid: unknown) => evaluateKeyTrust({ package: node, publicKey: PUBLIC_KEY, kid: kid as string, registry: documentOf() }).status;
+  for (const kid of [undefined, null, '']) assert.equal(read(kid), 'legacy_embedded', JSON.stringify(kid));
+  for (const kid of [0, false, 5, KID]) assert.equal(read(kid), 'unknown_key', JSON.stringify(kid));
+});

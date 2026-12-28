@@ -31,6 +31,7 @@ import {
   LIFECYCLE_STATUS_ATTESTATION_TYPES,
   LIFECYCLE_CHAIN_ATTESTATION_TYPES,
 } from './attestation.ts';
+import { envelopeKid, isAbsent } from './absent.ts';
 import type { SignerIdentity } from './types.ts';
 import type { TrustRegistry, TrustRegistryProvenance } from './trust-registry.ts';
 
@@ -399,10 +400,10 @@ function isKeyBound(
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') return false;
   if (isKeyDerivedIdentifier(signer.identifier)) {
     // With no `kid` the derivation alone decides, and no document is read.
-    return checkSignerIdentity(node, kid, kid ? binding.registry : undefined, publicKey).status === 'key_derived_match';
+    return checkSignerIdentity(node, kid, kid !== undefined ? binding.registry : undefined, publicKey).status === 'key_derived_match';
   }
   if (binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey)) return true;
-  if (!kid || !binding.registry || binding.registryProvenance !== 'declared-url') return false;
+  if (kid === undefined || !binding.registry || binding.registryProvenance !== 'declared-url') return false;
   if (checkSignerIdentity(node, kid, binding.registry, publicKey).status !== 'ok') return false;
   return verifyKeyTrust(publicKey, kid, undefined, binding.registry).verified;
 }
@@ -489,7 +490,7 @@ export function verifyLifecycleChain(
     // With no signer known, the record's own key decides (§8.10.1).
     const byRecordKey =
       targetSignerIdentifier === null && !!binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey);
-    const keyBound = byRecordKey || isKeyBound(entry.node, publicKey, pickString(entry.signature?.kid), binding);
+    const keyBound = byRecordKey || isKeyBound(entry.node, publicKey, envelopeKid(entry.signature?.kid), binding);
     const namesTarget = byRecordKey || (!!signer && signer.identifier === targetSignerIdentifier);
     const missingFields = missingRequiredFields(entry.node, type);
     views.push({
@@ -615,10 +616,6 @@ export interface AttestationCheck {
   missingFields: string[];
 }
 
-function isAbsent(v: unknown): boolean {
-  return v === undefined || v === null || v === '';
-}
-
 /** Each payload field §8.12.1 requires of `type` that `node` lacks, by name. */
 function missingRequiredFields(node: Record<string, unknown>, type: string): string[] {
   const required = Object.hasOwn(ATTESTATION_REQUIRED_FIELDS, type) ? ATTESTATION_REQUIRED_FIELDS[type] : [];
@@ -659,7 +656,7 @@ export function checkAttestationNode(
   const signed = verdict.nodeIdMatches && verdict.signatureValid === true;
   const keyBound =
     signed &&
-    isKeyBound(node, publicKey, pickString(carried.signature?.kid), {
+    isKeyBound(node, publicKey, envelopeKid(carried.signature?.kid), {
       ...(rule === 'publisher-only' && context.target ? { targetPublicKey: context.target.publicKey } : {}),
       ...(context.registry ? { registry: context.registry } : {}),
       ...(context.registryProvenance ? { registryProvenance: context.registryProvenance } : {}),

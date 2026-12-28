@@ -27,6 +27,7 @@ import {
   type BlobFetchOptions,
 } from './blob-ref.ts';
 import type { CaptureMethod, FetchLike, SignerIdentity } from './types.ts';
+import { envelopeKid, isAbsent } from './absent.ts';
 import { decidingEntries, type TrustRegistry } from './trust-registry.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { compareKeyDerivedIdentifier } from './self-certifying.ts';
@@ -466,8 +467,6 @@ export interface SigningKeyIdConsistencyCheck {
   signingKeyId?: string;
 }
 
-const isAbsent = (v: unknown): boolean => v === undefined || v === null || v === '';
-
 /**
  * Check #6 — the signature envelope's `kid` against `metadata.signingKeyId`
  * (spec §9.2 check #6, §8.3.1). The package's `signingKeyId` is inside the
@@ -506,7 +505,7 @@ export function checkSigningKeyIdConsistency(
     typeof metadata === 'object' && metadata !== null && !Array.isArray(metadata)
       ? (metadata as Record<string, unknown>)['signingKeyId']
       : undefined;
-  if (kid === undefined || isAbsent(kid)) {
+  if (isAbsent(kid)) {
     return { status: 'kid_absent' };
   }
   if (isAbsent(signingKeyId)) {
@@ -581,7 +580,7 @@ export function checkSignerIdentity(
   }
   // The entry check #5 found. Entries equally restrictive that record several identities
   // record no one identity for the key, so any that is not the claimed one is reported.
-  const identities = (registry && publicKey ? decidingEntries(registry, publicKey, kid || undefined) : [])
+  const identities = (registry && publicKey ? decidingEntries(registry, publicKey, envelopeKid(kid)) : [])
     .map((entry) => entry.signerIdentity?.identifier)
     .filter((identifier) => !!identifier);
   const registered = identities.find((identifier) => identifier !== signer.identifier) ?? identities[0];

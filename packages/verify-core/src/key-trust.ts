@@ -3,6 +3,7 @@
 // `verifyRecord` and a caller that re-reads the check against another key document
 // cannot differ.
 
+import { envelopeKid } from './absent.ts';
 import {
   legacyEmbeddedKeyTrust,
   keyTrustAt,
@@ -48,7 +49,7 @@ const isV01 = (pkg: Record<string, unknown>): boolean => {
  */
 export function evaluateKeyTrust(input: KeyTrustInput): KeyTrustResult {
   const { package: pkg, publicKey, signedBefore, registry, registryProvenance } = input;
-  const kid = input.kid || undefined;
+  const kid = envelopeKid(input.kid);
   const signer = pkg ? pkg['signer'] : undefined;
   const keyDerived = compareKeyDerivedIdentifier(signer, publicKey);
   const trust = keyTrustAt(publicKey, kid, signedBefore, registry);

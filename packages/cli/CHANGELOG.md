@@ -7,6 +7,8 @@ refer to the Typed Standards specification §9.2 verification sequence.
 
 - The statuses on which `verify` exits 1 are read from verify-core's `REJECTING_RESULTS`, the table of
   specification §9.1.1, and check #7's from its `RFC3161_REASON_STATUS`. They are the statuses 0.6.0 fails.
+- `verify` reads a `null` member as a missing one in a signature's `kid` and in a view's `rfc3161Timestamp`,
+  `rekorEntryId`, `rekorInclusionProof` and `rekorEntryBody`. Any other value of the wrong type exits 2, as before.
 
 ## 0.6.0 — 2026-12-28
 

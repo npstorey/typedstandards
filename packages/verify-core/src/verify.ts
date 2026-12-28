@@ -29,6 +29,7 @@
 // deeper resolution. Remaining deeper crypto: TSA full cert-chain #7 (#119 P2b),
 // independent lifecycle-chain #10 (#119 P3).
 
+import { envelopeKid } from './absent.ts';
 import { recomputePackageHash } from './checks.ts';
 import { evaluateSignature, type SignatureFailReason } from './signature.ts';
 import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
@@ -338,7 +339,7 @@ export async function verifyRecord(
     }
   } else if (input.signature && packageHash) {
     sigPublicKey = input.signature.publicKey;
-    sigKid = input.signature.kid;
+    sigKid = envelopeKid(input.signature.kid);
     const verdict = evaluateSignature(
       packageHash,
       input.signature.signature,
@@ -473,7 +474,7 @@ export async function verifyRecord(
     nodeId: recomputedHash,
     signatureValid,
     ...(signatureFailReason ? { signatureFailReason } : {}),
-    ...(sigKid ? { kid: sigKid } : {}),
+    ...(sigKid !== undefined ? { kid: sigKid } : {}),
     hasSigning,
     rekorVerified,
     rekorDetails,
