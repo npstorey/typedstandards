@@ -3,6 +3,17 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.1.7 — 2026-12-27
+
+**A patch**: no export changes, and `build` writes what it wrote.
+
+- **`verify` also fails a served record on check #5's `unknown_key` and `unknown_status`**, the statuses that
+  fail a record in `@typedstandards/cli` 0.6.0. A site served with its registry already failed on them, since
+  check #5 must read `active` there.
+- It moves to `@typedstandards/verify-core` `^0.18.0` and `@typedstandards/produce-core` `^0.11.0`.
+  verify-core's CHANGELOG states what checks #2, #4, #5, #10 and #14 read differently; `verify` reads
+  neither #7 nor #8.
+
 ## 0.1.6 — 2026-12-27
 
 **A patch**: documentation, two error messages, and checks that could not fire. No export, output or exit

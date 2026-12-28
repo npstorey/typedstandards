@@ -88,7 +88,7 @@ The barrel (`.`) also exports the individual check functions
 `computeContentHashSha256`), and every status vocabulary type — so a consumer can
 drive the checks one-at-a-time and render the math as it resolves.
 
-## Check depth (v0.6.x)
+## Check depth
 
 Every check in the spec §9.2 sequence runs fully client-side, including the three
 that shipped at reduced depth in v0.1:
@@ -99,7 +99,10 @@ that shipped at reduced depth in v0.1:
   root).
 - **#8 Rekor transparency log** — cryptographic Merkle inclusion-proof
   verification from the proof carried with the package, against Rekor's pinned
-  public key; no live call to Rekor required.
+  public key; no live call to Rekor required. The log's time for the entry is
+  used (check #5, for a `deprecated` key) only when the log's own signature over
+  it verifies: pass `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and
+  `rekorLogIndex`, and read `rekorTime`.
 - **#10 lifecycle** — independent verification of the signed lifecycle
   attestation chain, including reachability from the package node, instead of
   trusting a host-reported state.
