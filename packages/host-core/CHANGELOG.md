@@ -5,11 +5,12 @@ refer to the Typed Standards specification §9.2 verification sequence.
 
 ## 0.1.7 — 2026-12-28
 
-**A patch**: no export changes, and `build` writes what it wrote.
+**A patch**: no export changes, and `build` writes what it wrote. `verify` can now fail a served record on
+check #15.
 
-- **`verify` also fails a served record on check #5's `unknown_key` and `unknown_status`**, the statuses that
-  fail a record in `@typedstandards/cli` 0.6.0. A site served with its registry already failed on them, since
-  check #5 must read `active` there.
+- **`verify` reads check #15**: a served record whose `metadata.captureMethod` is not in the vocabulary of its
+  Producer Profile fails, with the line `#15 captureMethodVocab captureMethod_unknown`. A profile that does not
+  resolve, or a record with no capture method, does not fail.
 - It moves to `@typedstandards/verify-core` `^0.18.0` and `@typedstandards/produce-core` `^0.11.0`.
   verify-core's CHANGELOG states what checks #2, #4, #5, #10 and #14 read differently; `verify` reads
   neither #7 nor #8.

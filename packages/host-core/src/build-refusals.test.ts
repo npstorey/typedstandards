@@ -106,3 +106,17 @@ test('a record\'s lifecycle is bound by the record\'s own key, whichever attesta
   assert.equal(await statusWith([withdrawal(2, publisher, SEED_B)]), 'active', 'the publisher named, under another key');
   assert.equal(await statusWith([withdrawal(2, party, SEED_B), withdrawal(3, publisher, SEED_A)]), 'withdrawn', 'another party\'s attestation first');
 });
+
+// verify.ts, `checkFailures`: check #15.
+test('verify: a captureMethod outside the vocabulary of the record\'s Producer Profile fails the record', async () => {
+  const publisher: NoteSigner = { bindingTier: 'platform', identifier: 'platform:example-publisher', displayName: 'Example publisher' };
+  const verifyWith = (captureMethod: string, producerProfile = 'scripted-recomputation/test') => {
+    const record = signNote(1, SEED_A, publisher, { type: 'content/analysis/v1', producerProfile, captureMethod });
+    return verifyServed(buildHost(manifestOf([{ name: 'note' }]), new Map([['note.json', encodeJson(record)]])).files);
+  };
+  const failed = await verifyWith('typed-by-hand');
+  assert.equal(failed.ok, false);
+  assert.ok(failed.lines.some((l) => l.endsWith(' note: #15 captureMethodVocab captureMethod_unknown')), failed.lines.join('\n'));
+  assert.equal((await verifyWith('script-run')).ok, true, 'a value of the vocabulary');
+  assert.equal((await verifyWith('typed-by-hand', 'another-profile/test')).ok, true, 'a profile that does not resolve');
+});
