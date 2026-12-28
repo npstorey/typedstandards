@@ -1,19 +1,18 @@
 // How each check's result reads (typedstandards#109 G0 D3). `verify` exits 1 when
 // any check reads `alarm`; `attention` readings print on stderr and do not fail.
 //
-// The tiers are COPIED from typedstandards.org's verifier, with one difference, marked
-// at CAPTURE_METHOD_VOCAB below: apps/web/src/lib/trust-signal.ts at 0bb0527, the
-// table named beside each map below. verify-core exports no classification of its
+// The tiers are COPIED from typedstandards.org's verifier, apps/web/src/lib/trust-signal.ts,
+// the table named beside each map below; readings.test.ts compares them. verify-core exports no classification of its
 // own; moving one shared table into verify-core is a candidate for a later core
 // minor (#109 G0 ruling, note 2). Each map is keyed by verify-core's status union,
 // so a status verify-core adds fails this file's typecheck until it is classified.
 //
 // Checks #7 (an RFC 3161 token) and #8 (a transparency-log inclusion proof) arise on
 // the commitment view a host serves (typedstandards#166). verify-core checks both
-// offline, and check #8 checks that the carried entry body records this record's
-// hash. `verify` does not give verify-core the view's log entry id, since verify-core
-// would fetch that entry from the log; the log's copy of the entry is reported not
-// checked, and check #8's hash parity (`rekorVerified`) reads null: not confirmed,
+// offline, and check #8 checks that the carried entry body is this record's entry.
+// A proof that does not hold fails the record (§9.2 checks #7 and #8). `verify` does
+// not give verify-core the view's log entry id, since verify-core would fetch that
+// entry from the log; the log's copy of the entry is reported not checked, and check #8's hash parity (`rekorVerified`) reads null: not confirmed,
 // never confirmed or failed.
 
 import {
@@ -29,6 +28,7 @@ import {
   type ContentHashStatus,
   type ContentProfileStatus,
   type KeyTrustStatus,
+  type RekorCheckStatus,
   type Rfc3161FailReason,
   type SignerIdentityCheckStatus,
   type SigningKeyIdConsistencyStatus,
@@ -56,7 +56,7 @@ const ENVELOPE_INTEGRITY = {
 } as const satisfies Record<string, Tier>;
 
 // SIGNATURE_SIGNALS, trust-signal.ts:185.
-const SIGNATURE = { true: 'verified', false: 'alarm', null: 'normal' } as const satisfies Record<string, Tier>;
+const SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
 
 // CONTENT_CANONICALIZATION_SIGNALS, trust-signal.ts:207.
 const CONTENT_CANONICALIZATION: Record<ContentCanonicalizationStatus, Tier> = {
@@ -81,7 +81,8 @@ const KEY_TRUST: Record<KeyTrustStatus, Tier> = {
   deprecated_valid: 'normal',
   deprecated_invalid: 'alarm',
   revoked: 'alarm',
-  unknown_key: 'attention',
+  unknown_status: 'alarm',
+  unknown_key: 'alarm',
   registry_unavailable: 'attention',
   legacy_embedded: 'normal',
   self_certified: 'normal',
@@ -121,8 +122,8 @@ export const TIMESTAMP_REASON_TIERS = {
   chain_outside_validity: TIMESTAMP.unconfirmed,
 } as const satisfies Record<Rfc3161FailReason, Tier>;
 
-// REKOR_SIGNALS, trust-signal.ts:570.
-const REKOR = { included: 'verified', matched: 'verified', unconfirmed: 'attention', absent: 'normal' } as const satisfies Record<string, Tier>;
+// REKOR_SIGNALS, trust-signal.ts.
+const REKOR: Record<RekorCheckStatus, Tier> = { included: 'verified', matched: 'verified', failed: 'alarm', unconfirmed: 'attention', absent: 'normal' };
 
 /** The tier of check #8's `included` reading: an inclusion proof and its signed
  *  checkpoint that verify offline. Set here only. */
@@ -140,7 +141,16 @@ const BLOB_REF_REASON: Record<BlobRefVerifyReason, Tier> = {
 // LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS, trust-signal.ts:763, and
 // LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS, trust-signal.ts:750.
 const LIFECYCLE_NODE_ID = { true: 'verified', false: 'alarm' } as const satisfies Record<string, Tier>;
-const LIFECYCLE_SIGNATURE = SIGNATURE;
+// A carried node that names the record and has no signature is not one the signer made
+// (spec §8.8.1), so it reads as one whose signature does not verify.
+const LIFECYCLE_SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
+
+// LIFECYCLE_ATTESTATION_OTHER_RECORD and LIFECYCLE_REINSTATEMENT_UNMATCHED,
+// trust-signal.ts: a carried node that names another record, and a reinstatement that
+// does not name the latest withdrawal before it, or whose date or that withdrawal's
+// cannot be read (spec §8.8.1, §8.10.1). Both are reported and neither moves the status.
+const LIFECYCLE_OTHER_RECORD: Tier = 'attention';
+const LIFECYCLE_REINSTATEMENT_UNMATCHED: Tier = 'attention';
 
 // ATTESTATION_AUTHORIZATION_SIGNALS, trust-signal.ts (typedstandards#113 G0 D6 as
 // corrected). A carried lifecycle node's signer reads `authorized`,
@@ -184,8 +194,8 @@ const SIGNER_IDENTITY: Record<SignerIdentityCheckStatus, Tier> = {
   key_derived_mismatch: 'alarm',
 };
 
-// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts:912, except `captureMethod_unknown`:
-// alarm here (§9.2 check #15), attention there. The parity test names this difference.
+// CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts: a value outside the profile's
+// vocabulary rejects the record (spec §9.2 check #15).
 const CAPTURE_METHOD_VOCAB: Record<CaptureMethodVocabStatus, Tier> = {
   ok: 'verified',
   captureMethod_unknown: 'alarm',
@@ -211,7 +221,7 @@ const SYSTEM_PROMPT: Record<SystemPromptStatus, Tier> = {
 
 /**
  * The tables under the site's own export names, for the test that compares them with
- * trust-signal.ts tier by tier and names where they differ.
+ * trust-signal.ts tier by tier.
  */
 export const SITE_TABLES = {
   ENVELOPE_INTEGRITY_VERIFIED: ENVELOPE_INTEGRITY.verified,
@@ -228,6 +238,8 @@ export const SITE_TABLES = {
   BLOB_REF_REASON_SIGNALS: BLOB_REF_REASON,
   LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: LIFECYCLE_NODE_ID,
   LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS: LIFECYCLE_SIGNATURE,
+  LIFECYCLE_ATTESTATION_OTHER_RECORD: LIFECYCLE_OTHER_RECORD,
+  LIFECYCLE_REINSTATEMENT_UNMATCHED,
   ATTESTATION_AUTHORIZATION_SIGNALS: ATTESTATION_AUTHORIZATION,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS: LIFECYCLE_MISSING_FIELD,
   TYPE_RESOLUTION_SIGNALS: TYPE_RESOLUTION,
@@ -246,7 +258,7 @@ export interface CarriedNode {
 
 /** What a commitment view carried for check #8 that verify-core is not given offline. */
 export interface CarriedProofs {
-  /** The view names a transparency-log entry (`rekorEntryId`). */
+  /** The view names a transparency-log entry (a `rekorEntryId` that is not empty). */
   rekorEntryCarried?: boolean;
 }
 
@@ -265,10 +277,10 @@ export interface ReadingTarget {
  * (`missingFields`, which `verifyLifecycleChain` records on the node's view):
  * attention when the node names the record's signer (`namesTarget`), normal on a
  * third party's. Check #7 reads the token verify-core checked, as the site's verdict
- * reads it (`classifyTimestamp`). Check #8 reads as the site's `resolveRekor` does
- * with no log confirmation: `included` when the inclusion proof and its checkpoint
- * verify, and not confirmed when the view names a log entry (`carriedProofs`) or
- * carries a proof that does not verify.
+ * reads it (`classifyTimestamp`). Check #8 reads verify-core's one status for it
+ * (`rekorCheck`), as the site does: the reason stands in for `failed` (alarm) and
+ * `unconfirmed` (attention), and `not_carried` is a view that names a log entry
+ * (`carriedProofs`) and carries no proof.
  */
 export function readingsOf(
   result: VerifyResult,
@@ -283,7 +295,7 @@ export function readingsOf(
   const integrity = result.envelopeIntegrity;
   const integrityKey = integrity.status === 'unavailable' ? `unavailable:${integrity.reason ?? 'unfetchable'}` : integrity.status;
   add('#1', 'envelopeIntegrity', integrityKey, ENVELOPE_INTEGRITY[integrityKey as keyof typeof ENVELOPE_INTEGRITY]);
-  add('#2', 'signatureValid', String(result.signatureValid), SIGNATURE[String(result.signatureValid) as keyof typeof SIGNATURE]);
+  add('#2', 'signatureValid', result.signatureFailReason ?? String(result.signatureValid), SIGNATURE[String(result.signatureValid) as keyof typeof SIGNATURE]);
   if (result.contentCanonicalization) {
     add('#3', 'contentCanonicalization', result.contentCanonicalization.status, CONTENT_CANONICALIZATION[result.contentCanonicalization.status]);
   }
@@ -304,12 +316,11 @@ export function readingsOf(
       add('#7', 'rfc3161', reason ?? 'not_evaluated', tier);
     }
   }
-  const inclusion = result.rekorInclusion;
-  if (inclusion?.inclusionVerified && inclusion.checkpointVerified) {
-    add('#8', 'rekorInclusion', 'included', REKOR_INCLUDED_TIER);
-  } else if (inclusion || result.hasRekor || carriedProofs?.rekorEntryCarried) {
-    if (result.rekorVerified === true) add('#8', 'rekorVerified', 'matched', REKOR.matched);
-    else add('#8', 'rekorInclusion', inclusion ? (inclusion.reason ?? 'not_verified') : 'not_carried', REKOR.unconfirmed);
+  const log = result.rekorCheck;
+  if (log.status !== 'absent') {
+    add('#8', log.status === 'matched' ? 'rekorVerified' : 'rekorInclusion', log.reason ?? log.status, REKOR[log.status]);
+  } else if (carriedProofs?.rekorEntryCarried) {
+    add('#8', 'rekorInclusion', 'not_carried', REKOR.unconfirmed);
   }
   result.blobRefs.forEach((ref) => {
     const status = ref.ok ? 'ok' : (ref.reason ?? 'fetch_failed');
@@ -319,18 +330,21 @@ export function readingsOf(
     const field = `lifecycleAttestations[${i}]`;
     if (entry.node['targetNodeId'] !== packageHash) {
       // verifyLifecycleChain leaves such a node out of this record's lifecycle.
-      add('#10', `${field}.targetNodeId`, 'other_record', 'attention');
+      add('#10', `${field}.targetNodeId`, 'other_record', LIFECYCLE_OTHER_RECORD);
       return;
     }
     const verdict = verifyAttestationNode(entry.node, entry.nodeId, entry.signature ?? null);
     add('#10', `${field}.nodeId`, String(verdict.nodeIdMatches), LIFECYCLE_NODE_ID[String(verdict.nodeIdMatches) as 'true' | 'false']);
-    add('#10', `${field}.signature`, String(verdict.signatureValid), LIFECYCLE_SIGNATURE[String(verdict.signatureValid) as keyof typeof SIGNATURE]);
+    add('#10', `${field}.signature`, verdict.signatureFailReason ?? String(verdict.signatureValid), LIFECYCLE_SIGNATURE[String(verdict.signatureValid) as keyof typeof SIGNATURE]);
     // The signer of a lifecycle node (publisher-only), read once the node is intact
     // and signed; the two readings above already speak for one that is not.
     const lifecycleNode = ATTESTATION_AUTHORIZATION_RULES[String(entry.node['type'])] === 'publisher-only';
     if (target && lifecycleNode && verdict.nodeIdMatches && verdict.signatureValid === true) {
       const check = checkAttestationNode(entry, { target });
       add('#10', `${field}.signer`, check.status, ATTESTATION_AUTHORIZATION[check.status]);
+    }
+    if (result.lifecycle?.unmatchedReinstatements?.includes(entry.nodeId)) {
+      add('#10', `${field}.priorWithdrawalNodeId`, 'reinstatement_unmatched', LIFECYCLE_REINSTATEMENT_UNMATCHED);
     }
     // A node in the chain that lacks a required payload field does not move the
     // status (§8.12.3); each field it lacks reads by name, at attention when the node
@@ -363,7 +377,7 @@ export function attestationReadings(check: AttestationCheck, signerIdentifier: s
   const out: Reading[] = [];
   const add = (field: string, status: string, tier: Tier) => out.push({ check: '#10', field: `attestation.${field}`, status, tier });
   add('nodeId', String(check.nodeIdMatches), LIFECYCLE_NODE_ID[String(check.nodeIdMatches) as 'true' | 'false']);
-  add('signature', String(check.signatureValid), LIFECYCLE_SIGNATURE[String(check.signatureValid) as keyof typeof SIGNATURE]);
+  add('signature', check.signatureFailReason ?? String(check.signatureValid), LIFECYCLE_SIGNATURE[String(check.signatureValid) as keyof typeof SIGNATURE]);
   if (!check.nodeIdMatches || check.signatureValid !== true) return out;
   const status = check.status === 'not_checked' && isKeyDerivedIdentifier(signerIdentifier) && !check.keyBound ? 'key_unbound' : check.status;
   add('signer', status, ATTESTATION_AUTHORIZATION[status]);

@@ -34,7 +34,10 @@ import type {
   BlobRefVerifyReason,
   CaptureMethod,
   ContentProfileStatus,
+  RekorCheck,
+  RekorCheckStatus,
   Rfc3161FailReason,
+  SignatureFailReason,
   SigningKeyIdConsistencyStatus,
   SystemPromptStatus,
 } from '@typedstandards/verify-core';
@@ -196,10 +199,18 @@ export const SIGNATURE_SIGNALS: Record<TriStateKey, TrustSignalDescriptor> = {
     detail: 'The signature could not be validated against the signing key.',
   },
   null: {
-    tier: 'normal',
+    tier: 'alarm',
     label: 'Not signed',
-    detail: 'This package carries no cryptographic signature.',
+    detail: 'No signature was supplied, so the record is rejected.',
   },
+};
+
+/** Why #2 failed, in words (spec §8.3.1). Keyed by verify-core's reason. */
+export const SIGNATURE_FAIL_REASON_LABELS: Record<SignatureFailReason, string> = {
+  unsupported_algorithm: 'the algorithm label is neither Ed25519ph nor Ed25519',
+  signature_malformed: 'the signature is not the padded standard base64 of 64 bytes',
+  public_key_malformed: 'the public key is not the padded standard base64 of an Ed25519 key in DER form',
+  signature_mismatch: 'the signature does not match the package hash and the signing key',
 };
 export const resolveSignature = (v: boolean | null): TrustSignalDescriptor =>
   SIGNATURE_SIGNALS[triKey(v)];
@@ -296,19 +307,26 @@ export const KEY_TRUST_SIGNALS: Record<KeyTrustStatus, TrustSignalDescriptor> = 
   },
   deprecated_invalid: {
     tier: 'alarm',
-    label: 'Signed after the key was rotated out',
-    detail: 'This package was signed after its key was deprecated — it is not trusted.',
+    label: 'Not shown to be signed before the key was rotated out',
+    detail:
+      'The signing key was deprecated, and no verified timestamp or log time shows that this package was signed before that — it is not trusted.',
   },
   revoked: {
     tier: 'alarm',
     label: 'Signed with a revoked key',
     detail: 'The signing key has been revoked — this package is not trusted.',
   },
+  unknown_status: {
+    tier: 'alarm',
+    label: 'Signing key listed with an undefined status',
+    detail:
+      'The trust registry lists the signing key with a status other than active, deprecated or revoked — this package is not trusted.',
+  },
   unknown_key: {
-    tier: 'attention',
+    tier: 'alarm',
     label: 'Signing key not in the trust registry',
     detail:
-      'The signing key is not listed in the publisher’s trust registry, so it cannot vouch for it.',
+      'The trust registry does not list the signing key — this package is not trusted.',
   },
   registry_unavailable: {
     tier: 'attention',
@@ -339,18 +357,29 @@ export const KEY_TRUST_SIGNALS: Record<KeyTrustStatus, TrustSignalDescriptor> = 
 
 /**
  * #5 under a key-derived signer identifier (hub ADR-0030 §4 rule 3, as amended
- * at G2): a registry carried in the bundle listed the key with a verdict that
- * would raise the status, and verify-core set that verdict aside, returning
- * `registry_unavailable`. That status's own sentence ("could not be loaded")
- * under-describes this case, so the site renders this descriptor in its place
- * when it knows both facts: the identifier is key-derived and the registry was
- * read from the bundle. Same tier as `registry_unavailable`; no new status.
+ * at G2) when verify-core returns `registry_unavailable` and a registry was read
+ * from the bundle: it listed the key with a verdict that would raise the status,
+ * which verify-core set aside, or it did not list the key. That status's own sentence
+ * ("could not be loaded") does not describe either case, so the site renders this
+ * descriptor in its place. Same tier as `registry_unavailable`; no new status.
  */
 export const KEY_TRUST_BUNDLE_REGISTRY_NOT_USED: TrustSignalDescriptor = {
   tier: 'attention',
   label: 'Key status not established — the bundle’s registry was not used',
   detail:
-    'A trust registry came with this bundle and lists the signing key, but a registry carried in the bundle cannot raise the key status of a signer whose identifier is derived from its key. Only a registry fetched from the URL the record declares can. The key status was not established.',
+    'A trust registry came with this bundle, but a registry carried in the bundle cannot raise the key status of a signer whose identifier is derived from its key. Only a registry fetched from the URL the record declares can. The key status was not established.',
+};
+
+/**
+ * The same, for a registry that was fetched: it does not list the key, or it was
+ * read from a URL that is not https:, which can raise no status. Same tier as
+ * `registry_unavailable`; no new status.
+ */
+export const KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Key status not established by the trust registry',
+  detail:
+    'The trust registry was read, but it does not list the signing key, or it was not read from an https: address. The signer’s identifier is derived from its key, so this is not a failure. The key status was not established.',
 };
 
 /**
@@ -565,9 +594,11 @@ export const TIMESTAMP_FAILURE_NOTES: Record<TimestampFailureClass, string> = {
 // As of verify-core 0.6.0 (#119 P1), when an inclusion proof is carried the entry's
 // RFC 6962 Merkle path is recomputed and the signed checkpoint is verified against a
 // pinned Rekor log key — offline, no network. `included` is that strong verdict.
-// Packages without a carried proof fall back to `matched` (online hash-parity); an
-// unreachable / unconfirmed log is `unconfirmed` (Attention, not Alarm — a transient
-// outage is the common cause and the log is not the package's content).
+// Packages without a carried proof fall back to `matched` (online hash-parity). An
+// unreachable log, an incomplete proof and a checkpoint of a log this verifier does not
+// pin are `unconfirmed` (Attention). A proof supplied in full that does not hold for this
+// package, or an entry of the log that is another package's, is `failed` (Alarm; spec
+// §9.2 check #8). verify-core decides which it is (`rekorCheck`).
 
 export const REKOR_SIGNALS = {
   included: {
@@ -582,28 +613,25 @@ export const REKOR_SIGNALS = {
     detail:
       'A matching entry was confirmed in the Sigstore Rekor transparency log (entry-hash parity; no inclusion proof was carried for offline recomputation).',
   },
+  failed: {
+    tier: 'alarm',
+    label: 'Transparency-log proof did not verify',
+    detail:
+      'A transparency-log proof is supplied and does not hold for this package: the entry is another package’s, its path does not lead to the stated root, or the log’s signed checkpoint does not match it.',
+  },
   unconfirmed: {
     tier: 'attention',
     label: 'Transparency-log entry not confirmed',
     detail:
-      'This package references a transparency-log entry that could not be confirmed — the log may be unreachable.',
+      'This package references a transparency-log entry that could not be confirmed: the log may be unreachable, the proof incomplete, or the log one this verifier does not pin.',
   },
   absent: {
     tier: 'normal',
     label: 'Not in a transparency log',
     detail: 'This package was not recorded in a public transparency log.',
   },
-} as const satisfies Record<string, TrustSignalDescriptor>;
-export const resolveRekor = (
-  hasRekor: boolean,
-  inclusionVerifiedOffline: boolean,
-  rekorVerified: boolean | null,
-): TrustSignalDescriptor => {
-  if (inclusionVerifiedOffline) return REKOR_SIGNALS.included;
-  if (!hasRekor) return REKOR_SIGNALS.absent;
-  if (rekorVerified === true) return REKOR_SIGNALS.matched;
-  return REKOR_SIGNALS.unconfirmed;
-};
+} as const satisfies Record<RekorCheckStatus, TrustSignalDescriptor>;
+export const resolveRekor = (check: RekorCheck): TrustSignalDescriptor => REKOR_SIGNALS[check.status];
 
 // --- #9 BlobRef integrity (blobRefsVerified: boolean | null) -------------
 
@@ -768,7 +796,11 @@ export const LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS: Record<
     detail:
       'A withdrawal or reinstatement claims a signature that does not validate — a forged transition.',
   },
-  null: { tier: 'normal', label: 'Lifecycle event unsigned' },
+  null: {
+    tier: 'alarm',
+    label: 'Lifecycle event unsigned',
+    detail: 'A lifecycle event names this record and carries no signature, so nothing shows that its signer made it.',
+  },
 };
 export const LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: Record<BiStateKey, TrustSignalDescriptor> = {
   true: { tier: 'verified', label: 'Lifecycle event intact' },
@@ -777,6 +809,19 @@ export const LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS: Record<BiStateKey, TrustSign
     label: 'Lifecycle event has been altered',
     detail: 'A lifecycle event does not hash to its recorded id — it may have been tampered with.',
   },
+};
+/** A carried event that names another record is set aside (spec §8.8.1): reported, and
+ *  no part of this record's lifecycle. */
+export const LIFECYCLE_ATTESTATION_OTHER_RECORD: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Lifecycle event names another record',
+  detail: 'A lifecycle event carried with this record names a different record, so it was set aside and does not change the status.',
+};
+/** A reinstatement lifts only the withdrawal it names (spec §8.10.1). */
+export const LIFECYCLE_REINSTATEMENT_UNMATCHED: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Reinstatement does not lift the withdrawal',
+  detail: 'A reinstatement from the publisher does not name the latest withdrawal before it, or one of the two has a creation time that cannot be read, so it does not change the status.',
 };
 export const LIFECYCLE_ATTESTATION_SIGNER_MATCH_SIGNALS: Record<
   BiStateKey,
@@ -1014,15 +1059,11 @@ export const CAPTURE_METHOD_VOCAB_SIGNALS: Record<
   TrustSignalDescriptor
 > = {
   ok: { tier: 'verified', label: 'Capture method recognized for this profile' },
-  // The sharpest call. The spec says #15 "rejects the node," but the tier governs
-  // how the SIGNAL reads, not conformance (#110 changes no behavior). The
-  // captureMethod label is signature-covered, so an unrecognized value is not an
-  // alteration — it is an unrecognized identifier, like #3 / #12. → Attention.
+  // Spec §9.2 check #15: a value outside the profile's vocabulary rejects the record.
   captureMethod_unknown: {
-    tier: 'attention',
+    tier: 'alarm',
     label: 'Capture method not recognized for this profile',
-    detail:
-      'The capture-method label is not in the vocabulary that this profile declares. The label is signature-covered, so this is an unrecognized value, not an alteration.',
+    detail: 'The capture-method label is not in the vocabulary that this profile declares, and the standard rejects a record whose label is not.',
   },
   producerProfile_bundle_unresolved: {
     tier: 'normal',

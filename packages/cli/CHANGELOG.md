@@ -3,6 +3,41 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.6.0 — 2026-12-28
+
+**A minor bump**: `verify` reads new fields and prints new ones, and it exits 1 on some records on which it
+exited 0. `sign` and `view` verify a record before they print, so they follow. The README's table lists every
+status that fails; the section numbers here are the specification's.
+
+- **Records that exited 0 and now exit 1:**
+  - **Check #2 (§8.3.1):** a `signature`, `publicKey` or `algorithm` not in the form the specification gives.
+  - **Check #5 (§8.3.3):** a carried `trustRegistry` that does not list the signing key, gives it a status the
+    specification does not define, or lists it as `deprecated` when no proved time is earlier than
+    `deprecatedAt`. The record's own `metadata.createdAt` was compared before, and is not a proved time.
+  - **Checks #5 and #14, for a signature that names no key id:** the signing key is looked up in a carried
+    `trustRegistry` by its `publicKey`. An entry that refuses the record under a key id refuses this one too.
+  - **Check #8:** a carried log proof, supplied in full, that does not hold for the record.
+  - **Check #10 (§8.8.1):** a carried attestation that names the record, with a signature envelope that is
+    empty.
+- **Records that exited 1 and now exit 0:** a timestamp carried as a token alone (check #7), and two forms of
+  `contentHash` (§8.2, check #4): an empty object, which is reported, and an object whose `sha256` is the
+  content's and which has another member whose value is not a string.
+- **`verify` reads the log's time from a view**: `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and
+  `rekorLogIndex`. A log time that is not proved refuses nothing, and stderr says it is not used and why.
+- **`rekorInclusionProof` may be a JSON object**; one exited 2 before, and only JSON text was read.
+- **A `reinstates` that does not name the latest withdrawal before it does not lift it (§8.10.1).** The record
+  stays `withdrawn`, and stderr reads `reinstatement_unmatched (attention)`.
+- **A withdrawal by the record's signer with a `createdAt` that is absent or is not an RFC 3339 date-time
+  stands (§8.10.1).** The record reads `withdrawn`, whatever `reinstates` or `supersedes` it also carries. A
+  `reinstates` with such a `createdAt` lifts nothing and reads `reinstatement_unmatched (attention)`.
+- **A failing signature's status is the reason**, for example `signature_malformed`, where it was `false`.
+- **`checks` in `--json` has three new fields** from verify-core: `rekorCheck`, `rekorTime`, and
+  `signatureFailReason` when the signature fails.
+- **One attestation alone with an empty `signature` or `publicKey` exits 1**; it exited 2.
+- **A package or a carried attestation that holds a surrogate code point without its pair exits 2** with that
+  reason. On the RFC 8785 chain it exited 4; on the pre-v0.1 chain it exited 0 or 1.
+- `@typedstandards/verify-core` moves to `^0.18.0` and `@typedstandards/produce-core` to `^0.11.0`.
+
 ## 0.5.0 — 2026-12-27
 
 **A minor bump**: `attest` signs a new type, `verify` takes a new input, and `verify`, `sign` and `view` exit 1

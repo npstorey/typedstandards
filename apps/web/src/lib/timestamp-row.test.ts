@@ -31,6 +31,8 @@ function withTimestamp(rfc3161: VerifyResult['rfc3161'], hasTimestamp = true): V
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp,
     rfc3161,

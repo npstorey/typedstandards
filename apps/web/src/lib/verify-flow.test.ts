@@ -76,6 +76,8 @@ function mkResult(over: Partial<VerifyResult> = {}): VerifyResult {
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp: true,
     // verify-core sets `rfc3161` whenever a token is present; a verified one is green.
@@ -118,7 +120,7 @@ test('rollupVerdict: content-private with a commitment caveat stays calm (Attent
     mkResult({
       hashMatch: false,
       envelopeIntegrity: { status: 'unavailable', reason: 'private' },
-      keyTrust: { status: 'unknown_key' } as VerifyResult['keyTrust'],
+      keyTrust: { status: 'registry_unavailable' } as VerifyResult['keyTrust'],
     }),
   );
   assert.equal(v.tier, 'attention');
@@ -1038,6 +1040,10 @@ interface MintOptions {
   declareUrl: boolean;
   /** Carry the §8.8.1 informational provider block. */
   signerIdentityBlock?: boolean;
+  /** Leave the `kid` out of the signature envelope. */
+  noKid?: boolean;
+  /** The registry entry's status (default `active`), or `null` for a registry that lists no key. */
+  listedAs?: string | null;
 }
 
 interface Minted {
@@ -1076,24 +1082,20 @@ function mintSigned(o: MintOptions): Minted {
     algorithm: 'Ed25519',
     publicKey: publicKeyB64,
     signature: Buffer.from(nodeSign(null, Buffer.from(packageHash, 'utf8'), privateKey)).toString('base64'),
+    ...(o.noKid ? {} : { kid }),
+  };
+  // By default the registry lists the envelope's (kid, publicKey) as ACTIVE, recording
+  // the signer's own identifier — the most a registry could say for it.
+  const entry = {
     kid,
+    publicKey: publicKeyB64,
+    status: o.listedAs ?? 'active',
+    activatedAt: '2026-01-01T00:00:00.000Z',
+    deprecatedAt: null,
+    revokedAt: null,
+    signerIdentity: signer,
   };
-  // The registry lists the envelope's (kid, publicKey) as ACTIVE, recording the
-  // signer's own identifier — the most a registry could say for it.
-  const registry = {
-    generatedAt: '2026-09-21T00:00:00.000Z',
-    keys: [
-      {
-        kid,
-        publicKey: publicKeyB64,
-        status: 'active',
-        activatedAt: '2026-01-01T00:00:00.000Z',
-        deprecatedAt: null,
-        revokedAt: null,
-        signerIdentity: signer,
-      },
-    ],
-  };
+  const registry = { generatedAt: '2026-09-21T00:00:00.000Z', keys: o.listedAs === null ? [] : [entry] };
   const commitment: Record<string, unknown> = {
     protocolVersion: '0.1.0',
     packageHash,
@@ -1382,6 +1384,42 @@ test('registry_unavailable under a SET-ASIDE bundle registry: the #5 detail says
   assert.equal(kt.signal.tier, KEY_TRUST_SIGNALS.registry_unavailable.tier, 'same tier, no new status');
   assert.doesNotMatch(kt.signal.detail ?? '', /could not be loaded/);
   assert.notEqual(run.verdict.tier, 'verified');
+});
+
+test('a key-derived signer with no kid: the registry is read by the key, as it is with one', async () => {
+  for (const noKid of [false, true]) {
+    const at = (bindingTier: string, mode: 'bundle' | 'hosted', listedAs?: string | null) =>
+      runFlow(mintSigned({ identifier: 'key-derived', bindingTier, inlineRegistry: mode === 'bundle', declareUrl: true, noKid, ...(listedAs !== undefined ? { listedAs } : {}) }), mode);
+    for (const mode of ['bundle', 'hosted'] as const) {
+      for (const bindingTier of ['pseudonymous', 'platform']) {
+        for (const status of ['revoked', 'retired']) {
+          const run = await at(bindingTier, mode, status);
+          assert.equal(run.result.keyTrust?.status, status === 'revoked' ? 'revoked' : 'unknown_status', `${mode}, ${bindingTier}, ${status}`);
+          assert.equal(rowOf(run.rows, '5').signal.tier, 'alarm');
+          assert.equal(run.verdict.headline, 'Verification failed');
+        }
+      }
+      const alone = await at('pseudonymous', mode, null);
+      assert.equal(alone.result.keyTrust?.status, 'self_certified', mode);
+      assert.equal(alone.verdict.tier, 'normal', mode);
+    }
+    assert.equal((await at('pseudonymous', 'hosted')).result.keyTrust?.status, 'active');
+    assert.equal((await at('pseudonymous', 'bundle')).result.keyTrust?.status, 'self_certified');
+    // The minted package is a pre-v0.1 one: with no kid it reads as signed before there was a registry.
+    const higher = rowOf((await at('platform', 'bundle')).rows, '5').signal.label;
+    assert.equal(higher, noKid ? KEY_TRUST_SIGNALS.legacy_embedded.label : KEY_TRUST_BUNDLE_REGISTRY_NOT_USED.label);
+  }
+});
+
+test('a key-derived signer whose key the registry does not list: the #5 detail says neither that it lists the key nor that it could not be loaded', async () => {
+  for (const mode of ['bundle', 'hosted'] as const) {
+    const run = await runFlow(mintSigned({ identifier: 'key-derived', bindingTier: 'platform', inlineRegistry: mode === 'bundle', declareUrl: true, listedAs: null }), mode);
+    assert.equal(run.result.keyTrust?.status, 'registry_unavailable', mode);
+    const { signal } = rowOf(run.rows, '5');
+    assert.equal(signal.tier, KEY_TRUST_SIGNALS.registry_unavailable.tier, mode);
+    assert.doesNotMatch(`${signal.label} ${signal.detail}`, /and lists the signing key|could not be (loaded|reached)/, mode);
+    assert.match(signal.detail ?? '', /key status was not established/, mode);
+  }
 });
 
 test('registry_unavailable with NO registry at all keeps its own sentence', () => {
@@ -2161,12 +2199,10 @@ const ATTENTION_CASES: { status: string; check: string; over: Partial<VerifyResu
   { status: '#4 unresolved_rule', check: '4', over: { contentHash: { status: 'unresolved_rule' } as VerifyResult['contentHash'] } },
   { status: '#4 contentHash_no_supported_algorithm', check: '4', over: { contentHash: { status: 'contentHash_no_supported_algorithm' } as VerifyResult['contentHash'] } },
   { status: '#4 content_bytes_unavailable', check: '4', over: { contentHash: { status: 'content_bytes_unavailable' } as VerifyResult['contentHash'] } },
-  { status: '#5 unknown_key', check: '5', over: { keyTrust: { status: 'unknown_key', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 registry_unavailable', check: '5', over: { keyTrust: { status: 'registry_unavailable', verified: false } as VerifyResult['keyTrust'] } },
   { status: '#5 KEY_TRUST_SUPPLIED_REGISTRY', check: '5', over: {}, meta: SUPPLIED_META },
-  { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false } },
+  { status: '#8 unconfirmed', check: '8', over: { rekorVerified: false, rekorCheck: { status: 'unconfirmed', reason: 'log_unavailable' } } },
   { status: '#12 unknown_type', check: '12', over: { typeResolution: { status: 'unknown_type', type: 'x/y/v1' } as VerifyResult['typeResolution'] } },
-  { status: '#15 captureMethod_unknown', check: '15', over: { captureMethodVocab: { status: 'captureMethod_unknown', profileType: 'x' } as VerifyResult['captureMethodVocab'] } },
   { status: '#16 contentProfile_unknown', check: '16', over: { contentProfile: { status: 'contentProfile_unknown' } as VerifyResult['contentProfile'] } },
   { status: '#16 contentProfile_inconsistent', check: '16', over: { contentProfile: { status: 'contentProfile_inconsistent' } as VerifyResult['contentProfile'] } },
   { status: '#17 skillText_absent', check: '17', over: { systemPrompt: { status: 'skillText_absent' } } },
@@ -2193,6 +2229,18 @@ test('#86: a package whose only non-green result is an attention-tier check does
     assert.notEqual(v.headline, 'Commitment verified — content private', c.status);
     assert.ok(v.detail.includes(`#${amber[0].num} ${amber[0].name}`), `${c.status}: the headline names the amber check (${v.detail})`);
   }
+});
+
+test('#15: a capture method outside its profile\'s vocabulary fails the package; one inside it, or one whose profile is not resolved, does not', () => {
+  const read = (status: string) => {
+    const result = onlyOne({ captureMethodVocab: { status, profileType: 'x' } as VerifyResult['captureMethodVocab'] });
+    const row = buildCheckRows(result, ROW_INPUT, ROW_COMMITMENT, DECLARED_META).find((r) => r.num === '15');
+    return [row?.signal.tier, rollupVerdict(result, DECLARED_META).headline];
+  };
+  assert.deepEqual(read('captureMethod_unknown'), ['alarm', 'Verification failed']);
+  assert.deepEqual(read('ok'), ['verified', 'Verified']);
+  assert.deepEqual(read('producerProfile_bundle_unresolved'), ['normal', 'Verified']);
+  assert.deepEqual(read('no_capture_method'), ['normal', 'Verified']);
 });
 
 test('#86: the self-certified and content-private branches follow the same guard', () => {
@@ -2318,8 +2366,8 @@ test('#93 item 3: a re-check that finds the key unlisted or revoked lowers #5, t
   const unlisted = await recheckWith(run, { [LISTED_REGISTRY_URL]: EMPTY_REGISTRY, ...DIRECTORY_ROUTE });
   const u = presentVerification(run.resolved, run.vinput, run.result, unlisted);
   assert.equal(rowOf(u.rows, '5').signal.label, KEY_TRUST_SIGNALS.unknown_key.label);
-  assert.equal(u.verdict.tier, 'attention');
-  assert.notEqual(u.verdict.headline, 'Verified');
+  assert.equal(u.verdict.tier, 'alarm');
+  assert.equal(u.verdict.headline, 'Verification failed');
   assert.equal(u.recognition.status, 'unknown_publisher');
   assert.equal(u.verdict.provenance, recheckedLine(unlisted, '2026-09-21'));
 
@@ -2404,4 +2452,24 @@ test('#86, widened: an alarm-tier row outside the alarm set — a timestamp that
   );
   assert.equal(pc.headline, 'Commitment verified, with caveats — content private');
   assert.ok(pc.detail.includes('#7 Timestamp'), pc.detail);
+});
+
+test('the log\'s time: a bundle\'s three fields reach verify-core as they are, and row #8 says whether the time is proved', () => {
+  const fields = { rekorIntegratedTime: 1767355200, rekorSignedEntryTimestamp: 'c2lnbmVk', rekorLogIndex: 0 };
+  const commitment = { packageHash: 'ab'.repeat(32), ...fields } as Commitment;
+  const input = buildVerifyInput(commitment, {});
+  assert.deepEqual(
+    { rekorIntegratedTime: input.rekorIntegratedTime, rekorSignedEntryTimestamp: input.rekorSignedEntryTimestamp, rekorLogIndex: input.rekorLogIndex },
+    fields,
+  );
+  const math = (rekorTime: VerifyResult['rekorTime']) => {
+    const result = mkResult({ rekorTime });
+    assert.equal(rollupVerdict(result, DECLARED_META).headline, 'Verified', 'the time changes no headline by itself');
+    return rowOf(buildCheckRows(result, input, commitment, DECLARED_META), '8').math.filter((m) => m.label.startsWith('Log time'));
+  };
+  assert.deepEqual(math({ status: 'absent' }), []);
+  assert.deepEqual(math({ status: 'proved', integratedTime: 1767355200 }), [{ label: 'Log time (signature verified)', value: '2026-01-02T12:00:00.000Z' }]);
+  assert.deepEqual(math({ status: 'not_proved', reason: 'field_missing', fields: ['rekorLogIndex'] }), [
+    { label: 'Log time not proved', value: 'field_missing rekorLogIndex', mono: true },
+  ]);
 });

@@ -191,7 +191,10 @@ Optional external proofs use the pure codecs the same way: POST
 `buildTimestampRequest(envelopeHash)` to your TSA and store the token; POST
 `JSON.stringify(buildRekorProposal(envelopeHash, signed.signature,
 signed.publicKey))` to a transparency log and keep `parseRekorResponse`'s
-fields in the commitment view so inclusion verifies offline.
+fields in the commitment view so inclusion verifies offline. Its `integratedTime`,
+`signedEntryTimestamp` and `logIndex` are `buildCommitmentView`'s `rekorIntegratedTime`,
+`rekorSignedEntryTimestamp` and `rekorLogIndex`: with all three a verifier can use the
+log's time.
 
 ## Layout nodes and `layoutNodeId`
 

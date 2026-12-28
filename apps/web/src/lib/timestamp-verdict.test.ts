@@ -187,7 +187,7 @@ async function pageByUrl(commitment: Record<string, unknown>, registryUrl: strin
   try {
     const resolved = await resolveInput('url', url);
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
     const shown = presentVerification(resolved, vinput, result);
     return { result, meta: registryMetaOf(resolved), rows: shown.rows, verdict: shown.verdict };
   } finally {
@@ -412,6 +412,8 @@ function failedWith(reason: string | undefined, over: Partial<VerifyResult> = {}
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp: true,
     rfc3161: { verified: false, chainVerified: false, ...(reason ? { reason } : {}) },

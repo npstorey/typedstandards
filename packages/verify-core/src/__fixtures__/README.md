@@ -78,3 +78,22 @@ under ADR-0038 §5's rule).
 `subtype`, `revision`, `url` and `contentProfiles.admits` against the row's key, revision 1,
 the row's URL and the admitted set. No test fetches the URL. A later revision of the bundle
 replaces this copy and the row's pin in one change.
+
+## `rekor-signed-entry.json`, a log's signed time
+
+What the transparency log signed about one published record's entry: the entry's id, the
+log's id, the time the log accepted it, its position in the whole log, and the log's
+signature over those and the entry's body (specification §8.3.3).
+
+- **Source:** the reply of the public log's API for the entry
+  (`https://rekor.sigstore.dev/api/v1/log/entries/<entryId>`), read on 2026-12-27.
+- **Derivation:** four members copied as they are, `verification.signedEntryTimestamp`
+  under its own name, and the reply's one key as `entryId`. The reply's `body` and
+  `verification` are left out: the entry's body and an inclusion proof for it are in
+  `packages/cli/fixtures/host-served/770ed52e2abfc0c7d4626953c9f715c11a50e63bd911fa2bed56b77a76fe0ee7.proofs.json`,
+  and the body there equals the reply's.
+- **What it pins:** the signed text is the RFC 8785 form of `body`, `integratedTime`,
+  `logID` and `logIndex`, and that `logIndex` (3339802570) is the entry's place in the
+  whole log, not the one in its inclusion proof (3217898308).
+
+`rekor-time.test.ts` reads it. No test fetches the entry.

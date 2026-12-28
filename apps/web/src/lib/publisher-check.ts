@@ -416,7 +416,7 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
   let rejected: boolean;
   try {
     const input = buildVerifyInput(commitment, pkg, { offline: true });
-    const lifecycle = resolveCarriedLifecycle(commitment, registry, 'declared-url');
+    const lifecycle = resolveCarriedLifecycle(commitment, pkg, registry, 'declared-url');
     result = await runVerify(input, registry, lifecycle, 'declared-url', { offline: true });
     const signals = checkSignalsOf(
       result,

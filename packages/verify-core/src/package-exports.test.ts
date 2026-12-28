@@ -80,7 +80,7 @@ test('ADR-0030 exports resolve from the entry point', async () => {
   assert.deepEqual(api['TRUST_REGISTRY_PROVENANCES'], ['declared-url', 'bundle']);
   assert.equal((api['KEY_TRUST_STATUSES'] as readonly string[]).at(-1), 'self_certified');
   assert.equal(api['base58btcEncode'], undefined);
-  assert.equal(api['applySelfCertifiedKeyTrust'], undefined);
+  assert.equal(api['keyDerivedKeyTrust'], undefined);
   assert.equal(api['compareKeyDerivedIdentifier'], undefined);
 });
 

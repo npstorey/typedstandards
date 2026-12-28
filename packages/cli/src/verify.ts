@@ -24,7 +24,7 @@ import {
   checkAttestationNode,
   isBlobRef,
   isKeyDerivedIdentifier,
-  parseInclusionProof,
+  provedTimeOf,
   sha256Hex,
   verifyLifecycleChain,
   verifyRecord,
@@ -32,7 +32,8 @@ import {
   type BlobRefField,
   type CaptureMethodVocabCheck,
   type LifecycleResolution,
-  type RekorInclusionProof,
+  type CarriedInclusionProof,
+  type CarriedRekorTime,
   type VerifyResult,
   type VerifySignatureEnvelope,
 } from '@typedstandards/verify-core';
@@ -63,8 +64,12 @@ export interface Verdict {
 /** A commitment view's proofs, as verify-core takes them (checks #7 and #8). */
 export interface CarriedProofsInput {
   rfc3161Timestamp?: string;
-  rekorInclusionProof?: RekorInclusionProof | null;
+  rekorInclusionProof?: CarriedInclusionProof;
   rekorEntryBody?: string;
+  /** The log's time, its signature over it, and the entry's place in the whole log. */
+  rekorIntegratedTime?: CarriedRekorTime['rekorIntegratedTime'];
+  rekorSignedEntryTimestamp?: CarriedRekorTime['rekorSignedEntryTimestamp'];
+  rekorLogIndex?: CarriedRekorTime['rekorLogIndex'];
 }
 
 export interface RecordToVerify {
@@ -108,13 +113,16 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     { package: record.package, packageHash: record.packageHash, signature: record.signature, ...record.proofs },
     { registry: undefined, fetch: offline.fetch, ...(lifecycleResolution ? { lifecycleResolution } : {}) },
   );
+  // A log time that is not proved refuses nothing by itself, so it is said here.
+  const { status, reason, fields = [] } = verified.rekorTime;
+  const logTime = status === 'not_proved' ? [`the log's time in the file is not a proved time, so it is not used: ${[reason, ...fields].join(' ')}`] : [];
   const { notes, ...refusals } =
     record.trustRegistry === undefined
       ? { notes: [] }
       : readCarriedRegistry(record.trustRegistry, {
           package: record.package,
           signature: record.signature,
-          ...(verified.rfc3161?.verified ? { timestampedAt: verified.rfc3161.genTime } : {}),
+          signedBefore: provedTimeOf(verified),
         });
   const checks: VerifyResult = { ...verified, captureMethodVocab: captureMethodCheck(record.package, verified.captureMethodVocab), ...refusals };
   const readings = readingsOf(
@@ -122,7 +130,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     record.carried,
     record.packageHash,
     { signerIdentifier: signerId, publicKey: record.signature.publicKey },
-    { rekorEntryCarried: record.rekorEntryId !== undefined },
+    { rekorEntryCarried: !!record.rekorEntryId },
   );
   const failures = readings.filter((r) => r.tier === 'alarm');
   return {
@@ -133,8 +141,8 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     checks,
     lifecycle: checks.lifecycle,
     refused: offline.refused,
-    notChecked: record.rekorEntryId !== undefined ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
-    notes,
+    notChecked: record.rekorEntryId ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
+    notes: [...logTime, ...notes],
   };
 }
 
@@ -228,6 +236,9 @@ const VIEW_KEYS = [
   'rekorEntryId',
   'rekorInclusionProof',
   'rekorEntryBody',
+  'rekorIntegratedTime',
+  'rekorSignedEntryTimestamp',
+  'rekorLogIndex',
   'trustRegistryUrlLegacy',
   'evidenceProtocolVersion',
   'trustRegistry',
@@ -254,17 +265,23 @@ function optionalString(value: JsonObject, key: string): string | undefined {
   return value[key];
 }
 
+const LOG_TIME_FIELDS = ['rekorIntegratedTime', 'rekorSignedEntryTimestamp', 'rekorLogIndex'] as const;
+
 /** A commitment view's proofs and log entry id; each key is passed on only when present. */
 function viewProofs(value: JsonObject): { proofs: CarriedProofsInput; rekorEntryId?: string } {
   const proofs: CarriedProofsInput = {};
   const rfc3161Timestamp = optionalString(value, 'rfc3161Timestamp');
   if (rfc3161Timestamp !== undefined) proofs.rfc3161Timestamp = rfc3161Timestamp;
-  // The proof is carried as JSON text; verify-core's one guard parses it, and an
-  // unusable one is null, so inclusion reads not verified.
-  const proofText = optionalString(value, 'rekorInclusionProof');
-  if (proofText !== undefined) proofs.rekorInclusionProof = parseInclusionProof(proofText);
+  // The proof is carried as JSON text or as that JSON object; verify-core reads
+  // either, and tells an incomplete one from one that does not hold.
+  const proof = value['rekorInclusionProof'];
+  if (typeof proof === 'string' || isObject(proof)) proofs.rekorInclusionProof = proof;
+  else if (proof !== undefined) throw usageError('--input: rekorInclusionProof must be a string or a JSON object');
   const rekorEntryBody = optionalString(value, 'rekorEntryBody');
   if (rekorEntryBody !== undefined) proofs.rekorEntryBody = rekorEntryBody;
+  // Passed as they are: verify-core says which is missing or not of its type, and a log
+  // time that is not proved refuses nothing.
+  for (const name of LOG_TIME_FIELDS) if (value[name] !== undefined) Object.assign(proofs, { [name]: value[name] });
   const rekorEntryId = optionalString(value, 'rekorEntryId');
   return { proofs, ...(rekorEntryId !== undefined ? { rekorEntryId } : {}) };
 }
@@ -331,7 +348,6 @@ function verifyAttestation(values: VerifyValues, value: JsonObject, io: Io): { d
   if (values.package !== undefined) throw usageError('--package: the input is one attestation, which has no package');
   if (values.blob !== undefined) throw usageError('--blob: the input is one attestation, which references no file');
   const check = checkAttestationNode(carried);
-  if (check.signatureValid === null) throw usageError('--input: signature: the signature or the publicKey is empty, so the attestation is not signed');
 
   const signer = carried.node['signer'];
   const signerId = isObject(signer) && typeof signer['identifier'] === 'string' ? signer['identifier'] : '';

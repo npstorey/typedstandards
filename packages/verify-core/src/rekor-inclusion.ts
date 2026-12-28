@@ -78,9 +78,53 @@ export interface RekorInclusionProof {
   checkpoint: string;
 }
 
+/** An inclusion proof as a view carries it: JSON text, or the JSON object itself. */
+export type CarriedInclusionProof = string | RekorInclusionProof | Record<string, unknown>;
+
+/** What a carried inclusion proof is, before any of it is checked:
+ *   - `absent`: missing, `null` or an empty string;
+ *   - `incomplete`: a member is missing, `null` or empty (an empty `hashes` is the
+ *     whole path in a tree of one leaf, and there it is not incomplete);
+ *   - `malformed`: not a JSON object, or a member of another type or form;
+ *   - `complete`: all five members, each of its type. */
+export type InclusionProofReading =
+  | { state: 'absent' | 'incomplete' | 'malformed' }
+  | { state: 'complete'; proof: RekorInclusionProof };
+
+const INCLUSION_PROOF_MEMBERS = ['logIndex', 'treeSize', 'rootHash', 'hashes', 'checkpoint'] as const;
+const isHash32 = (v: unknown): boolean => typeof v === 'string' && /^[0-9a-fA-F]{64}$/.test(v);
+
+/** Read a carried inclusion proof's shape (specification §8.8.1). Checks nothing it states. */
+export function readInclusionProof(raw: CarriedInclusionProof | null | undefined): InclusionProofReading {
+  if (raw === null || raw === undefined || raw === '') return { state: 'absent' };
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return { state: 'malformed' };
+    }
+    if (value === null || value === '') return { state: 'incomplete' };
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) return { state: 'malformed' };
+  const proof = value as Record<string, unknown>;
+  const empty = (v: unknown) =>
+    v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0 && proof['treeSize'] !== 1);
+  if (INCLUSION_PROOF_MEMBERS.some((m) => !Object.hasOwn(proof, m) || empty(proof[m]))) return { state: 'incomplete' };
+  const wellFormed =
+    Number.isInteger(proof['logIndex']) &&
+    Number.isInteger(proof['treeSize']) &&
+    isHash32(proof['rootHash']) &&
+    Array.isArray(proof['hashes']) &&
+    proof['hashes'].every(isHash32) &&
+    typeof proof['checkpoint'] === 'string';
+  return wellFormed ? { state: 'complete', proof: value as RekorInclusionProof } : { state: 'malformed' };
+}
+
 /**
  * Parse the carried Rekor inclusion proof — the JSON string in
- * `verification.inclusionProof` (or the stored DB column) — into the structured proof
+ * `verification.inclusionProof` (or the stored DB column), or that JSON object
+ * itself — into the structured proof
  * `verifyRekorInclusion` folds. Only a REAL proof is usable: it must carry an audit
  * path (`hashes`) AND a signed `checkpoint`. The empty `{}` some early packages carry,
  * any value missing those fields, and malformed JSON all resolve to null — inclusion
@@ -89,11 +133,11 @@ export interface RekorInclusionProof {
  * counts as a real proof" is defined and tested in exactly one place.
  */
 export function parseInclusionProof(
-  raw: string | null | undefined,
+  raw: CarriedInclusionProof | null | undefined,
 ): RekorInclusionProof | null {
   if (!raw) return null;
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (
       parsed !== null &&
       typeof parsed === 'object' &&
@@ -109,6 +153,11 @@ export function parseInclusionProof(
 }
 
 export type RekorInclusionFailReason =
+  /** The entry is not this package's: its body is not a `hashedrekord` `0.0.1`
+   *  entry that records the package's hash. The proof is then not evaluated. */
+  | 'entry_not_this_record'
+  /** The proof is not a JSON object with its five members in their types. */
+  | 'proof_malformed'
   | 'leaf_index_out_of_range'
   | 'proof_wrong_length'
   | 'root_mismatch'
@@ -129,9 +178,7 @@ export interface RekorInclusionResult {
   origin?: string;
   /** The matched anchor's key hint (hex), for display / provenance. */
   keyHint?: string;
-  /** The first thing that failed, when not fully verified. Absent when
-   *  `verifyRecord` or `verifyRekorEntry` found that the entry does not record the
-   *  package's hash: the proof is then not evaluated. */
+  /** The first thing that failed, when not fully verified. */
   reason?: RekorInclusionFailReason;
 }
 
@@ -220,12 +267,12 @@ interface ParsedCheckpoint {
 /**
  * Parse a Rekor checkpoint. Body = the lines before the first blank line:
  * `<origin>\n<treeSize>\n<base64 rootHash>\n`. Signature lines follow the blank
- * separator: `— <name> <base64(keyHint[4] ‖ DER-sig)>`. Returns `null` if the
- * structure is not a parseable note.
+ * separator: `— <name> <base64(keyHint[4] ‖ DER-sig)>`. A text with no blank line
+ * has no signature line. Returns `null` if the structure is not a parseable note.
  */
 export function parseRekorCheckpoint(text: string): ParsedCheckpoint | null {
-  const sep = text.indexOf('\n\n');
-  if (sep < 0) return null;
+  const blank = text.indexOf('\n\n');
+  const sep = blank < 0 ? text.replace(/\n$/, '').length : blank;
   const body = text.slice(0, sep);
   const lines = body.split('\n');
   if (lines.length < 3) return null;

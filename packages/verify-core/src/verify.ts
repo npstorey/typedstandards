@@ -30,23 +30,14 @@
 // independent lifecycle-chain #10 (#119 P3).
 
 import { recomputePackageHash } from './checks.ts';
-import { verifySignature } from './signature.ts';
+import { evaluateSignature, type SignatureFailReason } from './signature.ts';
 import { verifyRekorEntry, type RekorVerifyResult } from './rekor.ts';
-import { type RekorInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
-import { verifyRekorInclusionForRecord } from './rekor-binding.ts';
+import { type CarriedInclusionProof, type RekorInclusionResult } from './rekor-inclusion.ts';
+import { readRekorInclusion, rekorCheckOf, type RekorCheck } from './rekor-binding.ts';
+import { provedTimeOf, readRekorTime, rekorTimeOf, type CarriedRekorTime, type RekorTimeCheck } from './rekor-time.ts';
 import { verifyRfc3161Timestamp, type Rfc3161VerifyResult } from './rfc3161.ts';
-import {
-  verifyKeyTrust,
-  legacyEmbeddedKeyTrust,
-  type KeyTrustResult,
-  type TrustRegistry,
-  type TrustRegistryProvenance,
-} from './trust-registry.ts';
-import {
-  applyKeyDerivedRegistryRule,
-  applySelfCertifiedKeyTrust,
-  compareKeyDerivedIdentifier,
-} from './self-certifying.ts';
+import type { KeyTrustResult, TrustRegistry, TrustRegistryProvenance } from './trust-registry.ts';
+import { evaluateKeyTrust } from './key-trust.ts';
 import {
   resolveContentCanonicalization,
   verifyContentHashWithFetch,
@@ -131,7 +122,7 @@ export interface CommitmentLifecycleState {
  * Everything `verifyRecord` needs, aligned to the WS1 commitment sidecar +
  * the package JSON the sidecar's `packageUrl` resolves to.
  */
-export interface VerifyInput {
+export interface VerifyInput extends CarriedRekorTime {
   /** The canonical package JSON (the signed envelope). Null when the content is
    *  unavailable — its bytes were not fetched, so envelope integrity (#1) cannot be
    *  recomputed and the package-derived checks report null. `contentUnavailableReason`
@@ -154,8 +145,10 @@ export interface VerifyInput {
   rekorEntryId?: string | null;
   /** Carried Rekor inclusion proof (#8 deep, civic-ai-tools-website#119). When
    *  supplied with `rekorEntryBody`, Merkle inclusion is verified OFFLINE against
-   *  the pinned log key — no fetch, no civicaitools.org dependency. */
-  rekorInclusionProof?: RekorInclusionProof | null;
+   *  the pinned log key — no fetch, no civicaitools.org dependency. Pass the value as
+   *  the view carries it, JSON text or an object: `rekorCheck` tells an incomplete
+   *  proof from one that does not hold. */
+  rekorInclusionProof?: CarriedInclusionProof | null;
   /** The Rekor entry's canonical leaf bytes (its base64 `body`), carried so the
    *  inclusion proof can be folded offline (D2). */
   rekorEntryBody?: string | null;
@@ -205,17 +198,26 @@ export interface VerifyResult {
   /** = recomputedHash (check #13 nodeId). */
   nodeId: string | null;
   signatureValid: boolean | null;
+  /** Why check #2 failed (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
   /** The signing kid, when the signature carries one. */
   kid?: string;
   hasSigning: boolean;
   rekorVerified: boolean | null;
   rekorDetails: { logIndex?: number; logEntryUrl?: string } | null;
+  /** The log's time in seconds, present only when it is a proved time (`rekorTime`). */
   rekorIntegratedTime?: number;
+  /** Whether the log's time is a proved time, and why not (specification §8.3.3). It
+   *  bounds a `deprecated` key (check #5) and rejects nothing by itself. */
+  rekorTime: RekorTimeCheck;
   /** Cryptographic Merkle-inclusion verdict (#119): null when no proof was
    *  available, else the graded result (`inclusionVerified` / `checkpointVerified`),
    *  both false when the log entry does not record `packageHash`.
    *  Additive to `rekorVerified` (hash-parity). */
   rekorInclusion: RekorInclusionResult | null;
+  /** Check #8's one status, over the carried proof and the log's answer, with the
+   *  reason for `failed` and `unconfirmed`. `failed` rejects the node. */
+  rekorCheck: RekorCheck;
   hasRekor: boolean;
   hasTimestamp: boolean;
   /** Cryptographic RFC 3161 TSA verdict (#119 P2a): null when no token was present,
@@ -291,8 +293,8 @@ function oneFetchPerUrl(fetcher: FetchLike | undefined): FetchLike {
 
 /**
  * Run the §9.2 check suite. The step order mirrors the server route exactly
- * (notably: Rekor before key-trust, because a deprecated-key trust decision is
- * time-bounded by the Rekor `integratedTime`).
+ * (notably: Rekor and the timestamp before key-trust, because a deprecated-key trust
+ * decision is bounded by the record's proved time).
  *
  * Named `verifyEvidence` before the 2026-08-19 vocabulary settlement; that
  * name remains exported as a deprecated alias of this exact function.
@@ -324,43 +326,46 @@ export async function verifyRecord(
 
   // Step 2 — signature (check #2), dispatching on the stored algorithm (#111).
   let signatureValid: boolean | null = null;
+  let signatureFailReason: SignatureFailReason | undefined;
   let sigPublicKey: string | undefined;
   let sigKid: string | undefined;
   if (input.signatureMalformed) {
     // Present-but-corrupt signature column → invalid (no key handles). Gated on
     // `packageHash` to mirror the route's original parse-inside-hash-check block.
-    if (packageHash) signatureValid = false;
+    if (packageHash) {
+      signatureValid = false;
+      signatureFailReason = 'signature_malformed';
+    }
   } else if (input.signature && packageHash) {
     sigPublicKey = input.signature.publicKey;
     sigKid = input.signature.kid;
-    signatureValid = verifySignature(
+    const verdict = evaluateSignature(
       packageHash,
       input.signature.signature,
       input.signature.publicKey,
       input.signature.algorithm,
     );
+    signatureValid = verdict.valid;
+    signatureFailReason = verdict.reason;
   }
   const hasSigning = !!input.signature || !!input.signatureMalformed;
 
-  // Step 3 — Rekor (check #8). Hash-parity (online) yields integratedTime for #5;
+  // Step 3 — Rekor (check #8). Hash-parity (online) and the entry's own time;
   // Merkle inclusion (#119) is verified cryptographically. The carried proof + body
   // verify inclusion OFFLINE (no fetch); otherwise the online fetch's entry carries
   // the proof. Carried-offline takes precedence — it is the zero-dependency property.
   // Either way the entry must record this record's hash (`rekor-binding.ts`).
   let rekorVerified: boolean | null = null;
   let rekorDetails: { logIndex?: number; logEntryUrl?: string } | null = null;
-  let rekorIntegratedTime: number | undefined;
   let rekorInclusion: RekorInclusionResult | null = null;
+  let rekorResult: RekorVerifyResult | null = null;
   if (input.rekorEntryId && packageHash) {
-    const rekorResult: RekorVerifyResult = await verifyRekorEntry(
+    rekorResult = await verifyRekorEntry(
       input.rekorEntryId,
       packageHash,
       { fetch: deps.fetch },
     );
     rekorVerified = rekorResult.verified;
-    // The time of a transparency-log entry bounds the signing time (check #5) only when
-    // the entry records this package's hash.
-    if (rekorResult.verified) rekorIntegratedTime = rekorResult.integratedTime;
     if (rekorResult.logIndex !== undefined) {
       rekorDetails = {
         logIndex: rekorResult.logIndex,
@@ -369,13 +374,19 @@ export async function verifyRecord(
     }
     if (rekorResult.inclusion) rekorInclusion = rekorResult.inclusion;
   }
-  if (input.rekorInclusionProof && input.rekorEntryBody) {
-    rekorInclusion = verifyRekorInclusionForRecord(
-      input.rekorEntryBody,
-      input.rekorInclusionProof,
-      packageHash,
-    );
-  }
+  const carriedInclusion = readRekorInclusion(input.rekorEntryBody, input.rekorInclusionProof, packageHash);
+  if (carriedInclusion) rekorInclusion = carriedInclusion;
+  const rekorCheck = rekorCheckOf(
+    !!(input.rekorEntryId || input.rekorInclusionProof || input.rekorEntryBody),
+    carriedInclusion,
+    rekorResult,
+  );
+  // The log's time is a proved time only for an entry check #8 confirms, and only when
+  // the log's signature over it verifies (specification §8.3.3).
+  const rekorTime = rekorTimeOf(rekorCheck.status === 'included' || rekorCheck.status === 'matched', [
+    readRekorTime(input.rekorEntryBody, input, packageHash),
+    ...(rekorResult?.time ? [rekorResult.time] : []),
+  ]);
 
   // Step 3c — RFC 3161 timestamp (check #7, deep). Presence is `hasTimestamp`; when a
   // token + package hash are present, cryptographically verify the TSA signature over
@@ -399,46 +410,22 @@ export async function verifyRecord(
     }
   }
 
-  // Step 4 — key trust against the registry (check #5). A VERIFIED RFC 3161 genTime
-  // is a cryptographically attested upper bound on when the package was signed — a
-  // second time source alongside Rekor's `integratedTime` (#119 P2a). Use the
-  // EARLIEST attested time: the signature predates any timestamp over its hash, so
-  // the smallest attested time is the strongest proof a deprecated-key signature was
-  // made before deprecation. Both are in SECONDS for `verifyKeyTrust` (genTime is ms).
-  let signedBeforeTime = rekorIntegratedTime;
-  if (rfc3161?.verified && rfc3161.genTime !== undefined) {
-    const genTimeSec = Math.floor(rfc3161.genTime / 1000);
-    signedBeforeTime =
-      signedBeforeTime === undefined ? genTimeSec : Math.min(signedBeforeTime, genTimeSec);
-  }
-  let keyTrust: KeyTrustResult | null = null;
-  if (sigPublicKey && sigKid) {
-    keyTrust = verifyKeyTrust(sigPublicKey, sigKid, signedBeforeTime, deps.registry);
-  } else if (sigPublicKey) {
-    keyTrust = legacyEmbeddedKeyTrust();
-  }
-
-  // Step 4b — the self-certifying signer (hub ADR-0030 §3-§4, rule 3 as
-  // amended at G2; spec v0.1.9 §9.4). Runs only when the package is present,
-  // its `signer.identifier` is key-derived, and the envelope carries a
-  // `publicKey`. For a key-derived identifier, match or mismatch, only a
-  // registry fetched from the declared URL can raise the status; a
-  // bundle-carried or provenance-less one contributes only lowering verdicts.
-  // On a match, rules 2-3 then decide the status (`self_certified` at
-  // `pseudonymous`); on a mismatch (fatal at check #14) the lowering-only rule
-  // applies to the registry-path verdict. A signer whose identifier is not
-  // key-derived is untouched.
-  const pkgSigner = pkg ? pkg['signer'] : undefined;
-  const keyDerived = compareKeyDerivedIdentifier(pkgSigner, sigPublicKey);
-  if (keyTrust && keyDerived) {
-    keyTrust = keyDerived.match
-      ? applySelfCertifiedKeyTrust(
-          keyTrust,
-          (pkgSigner as { bindingTier?: unknown }).bindingTier,
-          deps.registryProvenance,
-        )
-      : applyKeyDerivedRegistryRule(keyTrust, deps.registryProvenance);
-  }
+  // Step 4 — key trust against the registry (check #5). A `deprecated` key is trusted
+  // only for a package with a proved time earlier than `deprecatedAt`; of a verified
+  // timestamp's time and the log's, the earlier counts.
+  const signedBefore = provedTimeOf({ rekorTime, rfc3161 });
+  // `evaluateKeyTrust` also applies the self-certifying signer's rule (hub ADR-0030
+  // §3-§4, rule 3 as amended at G2; spec v0.1.9 §9.4).
+  const keyTrust: KeyTrustResult | null = sigPublicKey
+    ? evaluateKeyTrust({
+        package: pkg,
+        publicKey: sigPublicKey,
+        ...(sigKid !== undefined ? { kid: sigKid } : {}),
+        ...(signedBefore !== undefined ? { signedBefore } : {}),
+        ...(deps.registry ? { registry: deps.registry } : {}),
+        ...(deps.registryProvenance ? { registryProvenance: deps.registryProvenance } : {}),
+      })
+    : null;
 
   // Step 5 — canonicalization, content-hash, and envelope checks
   // (#3/#4/#6/#12/#14/#15/#16/#17). #4 fetches only for a raw-bytes/v1 BlobRef output.
@@ -485,12 +472,15 @@ export async function verifyRecord(
     recomputedHash,
     nodeId: recomputedHash,
     signatureValid,
+    ...(signatureFailReason ? { signatureFailReason } : {}),
     ...(sigKid ? { kid: sigKid } : {}),
     hasSigning,
     rekorVerified,
     rekorDetails,
-    ...(rekorIntegratedTime !== undefined ? { rekorIntegratedTime } : {}),
+    ...(rekorTime.integratedTime !== undefined ? { rekorIntegratedTime: rekorTime.integratedTime } : {}),
+    rekorTime,
     rekorInclusion,
+    rekorCheck,
     hasRekor: !!input.rekorEntryId,
     hasTimestamp: !!input.rfc3161Timestamp,
     rfc3161,

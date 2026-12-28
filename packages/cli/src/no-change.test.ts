@@ -6,7 +6,9 @@
 //
 // fixtures/no-change/verify-0.2.2.json holds, per case, the SHA-256 of what
 // 0.2.2's source printed and the exit code, written at the base of that change by
-// running this file with UPDATE_NO_CHANGE_GOLDEN=1. Inputs are deterministic: the
+// running this file with UPDATE_NO_CHANGE_GOLDEN=1. A result field added since is
+// named in ADDED_CHECKS and left out of the `--json` output before it is hashed, so
+// every other byte is still held. Inputs are deterministic: the
 // public RFC 8032 test seed and the harness's fixed clock and identifier.
 
 import { test } from 'node:test';
@@ -21,6 +23,19 @@ import { RFC8032_TEST_1_B64, SEED_VARIABLE, fileInput, memoryIo } from './harnes
 const GOLDEN = fileURLToPath(new URL('../fixtures/no-change/verify-0.2.2.json', import.meta.url));
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** The members of `checks` that `--json` has gained since the golden was written. */
+const ADDED_CHECKS = ['rekorCheck', 'rekorTime'];
+
+/** `--json` output without ADDED_CHECKS, printed as the command prints it. */
+function withoutAdded(stdout: string): string {
+  const document = JSON.parse(stdout) as { checks: Record<string, unknown> };
+  for (const field of ADDED_CHECKS) {
+    assert.ok(field in document.checks, `${field} is not in --json: drop it from ADDED_CHECKS`);
+    delete document.checks[field];
+  }
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
 
 interface Outcome {
   code: number;
@@ -67,7 +82,8 @@ async function outcomes(): Promise<Record<string, Outcome>> {
     for (const flags of [[], ['--json']]) {
       const io = memoryIo({ 'in.json': text });
       const code = await run(['verify', '--input', 'in.json', ...flags], io);
-      out[[name, ...flags].join(' ')] = { code, stdoutSha256: sha256(io.out.join('')), stderrSha256: sha256(io.err.join('')) };
+      const stdout = flags.length > 0 ? withoutAdded(io.out.join('')) : io.out.join('');
+      out[[name, ...flags].join(' ')] = { code, stdoutSha256: sha256(stdout), stderrSha256: sha256(io.err.join('')) };
     }
   }
   return out;

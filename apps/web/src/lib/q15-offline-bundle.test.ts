@@ -96,7 +96,7 @@ async function runOffline(raw: string): Promise<{ result: VerifyResult; fetches:
   try {
     const resolved = await resolveInput('bundle', raw);
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const lifecycle = resolveCarriedLifecycle(resolved.commitment);
+    const lifecycle = resolveCarriedLifecycle(resolved.commitment, resolved.pkg);
     const result = await runVerify(vinput, resolved.registry, lifecycle);
     return { result, fetches, fullyOffline: resolved.fullyOffline };
   } finally {
@@ -144,9 +144,10 @@ test('Q15 255b8e: prod-parity offline — #5/#7/#8 deep; #10 calm (no transition
   assert.equal(r.lifecycle.status, 'active');
 });
 
-test('Q15 da9246: legacy/calm offline — #7 deep, NO rekor (calm-absent), legacy_embedded, withdrawn', async () => {
+test('Q15 da9246: legacy/calm offline — #7 deep, NO rekor (calm-absent), a key found without a kid, withdrawn', async () => {
   const r = await assertOfflineAndCalm(fixture('da9246'), 'da9246');
-  assert.equal(r.keyTrust?.status, 'legacy_embedded', 'pre-registry key — neutral, not failed');
+  // Its envelope has no kid, and the document in the bundle lists its key (spec §8.3.3).
+  assert.equal(r.keyTrust?.status, 'active', 'found by the key alone');
   assert.equal(r.rfc3161?.verified, true, 'RFC 3161 still deep on a legacy package');
   // No Rekor entry at all: inclusion is honestly null (calm-absent), zero network.
   assert.equal(r.rekorInclusion, null, 'no transparency-log entry ⇒ calm-absent, not alarm');
@@ -506,7 +507,7 @@ async function runWithRegistryUrl(field: 'trustRegistryUrl' | 'trustRegistryUrlL
     const result = await runVerify(
       vinput,
       resolved.registry,
-      resolveCarriedLifecycle(resolved.commitment),
+      resolveCarriedLifecycle(resolved.commitment, resolved.pkg),
       resolved.registryProvenance,
     );
     const rows = buildCheckRows(result, vinput, resolved.commitment, registryMetaOf(resolved));
@@ -585,7 +586,7 @@ async function capturedPage(short: (typeof CAPTURED)[number]) {
   try {
     const resolved = await resolveInput('bundle', fixture(short));
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
     const meta = registryMetaOf(resolved);
     return {
       resolved,
@@ -661,12 +662,13 @@ test('Q15 captured bundles offline: the page says the registry came from the bun
     // The re-check is offered: the view names an https: registry URL.
     assert.equal(canRecheckKeyTrust(page.meta, page.result), true, short);
   }
-  // da9246 was signed with an embedded key the registry was never consulted for.
+  // da9246 names no kid; the registry in the bundle lists its key, so it reads as the others.
   const legacy = await capturedPage('da9246');
   const kt = rowIn(legacy.rows, '5');
-  assert.equal(kt.signal.label, KEY_TRUST_SIGNALS.legacy_embedded.label);
+  assert.equal(legacy.result.keyTrust?.status, 'active');
+  assert.equal(kt.signal.tier, 'attention');
   assert.equal(legacy.verdict.headline, 'Verified, with caveats');
-  assert.equal(canRecheckKeyTrust(legacy.meta, legacy.result), false);
+  assert.equal(canRecheckKeyTrust(legacy.meta, legacy.result), true);
 });
 
 test('Q15 captured bundles online: the re-check fetches the declared https: registry, and a hosted run reads Verified', async () => {
@@ -717,7 +719,7 @@ test('Q15 captured bundles online: the re-check fetches the declared https: regi
       });
       const resolved = await resolveInput('url', hostedUrl);
       const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-      const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+      const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
       assert.equal(resolved.registryProvenance, 'declared-url', short);
       const rows = buildCheckRows(result, vinput, resolved.commitment, registryMetaOf(resolved));
       assert.equal(rowIn(rows, '5').signal.label, KEY_TRUST_SIGNALS.active.label, short);

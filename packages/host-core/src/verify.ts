@@ -59,12 +59,15 @@ export interface VerifyOptions {
   verifyRecord?: typeof coreVerifyRecord;
 }
 
-// The alarm entries of the verifier's tables, by check.
+// The alarm entries of the verifier's tables, by check. Check #5's `unknown_key` and
+// `unknown_status` are read only from a registry, and with one served every status but
+// `active` fails below.
 const ALARM = {
   contentHash: ['content_hash_mismatch'],
   keyTrust: ['deprecated_invalid', 'revoked'],
   signingKeyIdConsistency: ['signingKeyId_mismatch'],
   signerIdentity: ['signer_identity_mismatch', 'key_derived_mismatch'],
+  captureMethodVocab: ['captureMethod_unknown'],
   blobRef: ['invalid_ref', 'size_mismatch', 'hash_mismatch'],
 } as const;
 
@@ -82,6 +85,7 @@ function checkFailures(r: VerifyResult, registryServed: boolean): string[] {
   if (includes(ALARM.signingKeyIdConsistency, r.signingKeyIdConsistency?.status)) out.push(`#6 signingKeyIdConsistency ${r.signingKeyIdConsistency!.status}`);
   for (const ref of r.blobRefs) if (!ref.ok && includes(ALARM.blobRef, ref.reason)) out.push(`#9 blobRefs.${ref.field} ${String(ref.reason)}`);
   if (includes(ALARM.signerIdentity, r.signerIdentity?.status)) out.push(`#14 signerIdentity ${r.signerIdentity!.status}`);
+  if (includes(ALARM.captureMethodVocab, r.captureMethodVocab?.status)) out.push(`#15 captureMethodVocab ${r.captureMethodVocab!.status}`);
   return out;
 }
 

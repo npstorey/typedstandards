@@ -96,6 +96,20 @@ test('parseRekorResponse: extracts entryId, logIndex, inclusion proof, and canon
   assert.equal(result.entryBody, entry.body);
 });
 
+test('parseRekorResponse: keeps the log\'s time and its signature over it, null when the response carries none', () => {
+  const response = sampleResponse();
+  const entry = response[ENTRY_ID] as { verification: Record<string, unknown>; integratedTime?: unknown };
+  entry.verification.signedEntryTimestamp = 'c2lnbmVk';
+  const { integratedTime, signedEntryTimestamp } = parseRekorResponse(response);
+  assert.deepEqual({ integratedTime, signedEntryTimestamp }, { integratedTime: 1767355200, signedEntryTimestamp: 'c2lnbmVk' });
+
+  delete entry.verification.signedEntryTimestamp;
+  delete entry.integratedTime;
+  const without = parseRekorResponse(response);
+  assert.equal(without.integratedTime, null);
+  assert.equal(without.signedEntryTimestamp, null);
+});
+
 test('parseRekorResponse: missing verification degrades to an empty proof; non-string body to null', () => {
   const response = sampleResponse();
   const entry = response[ENTRY_ID] as Record<string, unknown>;

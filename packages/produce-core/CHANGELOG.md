@@ -3,6 +3,20 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.11.0 — 2026-12-28
+
+**A minor bump**: new fields on two types and in the commitment view.
+
+- **`parseRekorResponse` keeps the log's time and its signature over it**: `RekorResult` gains
+  `integratedTime` (seconds) and `signedEntryTimestamp` (base64), each `null` when the response has none.
+- **`buildCommitmentView` emits `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and `rekorLogIndex`** when
+  `CommitmentViewInput` gives them. A verifier needs all three to use the log's time (specification §8.3.3).
+  `rekorLogIndex` is `RekorResult`'s `logIndex`, the entry's position in the whole log, not the `logIndex`
+  inside the inclusion proof. A view built without them is unchanged.
+- `@typedstandards/verify-core` moves to `^0.18.0`, whose CHANGELOG states what its checks read differently.
+  Its `UnpairedSurrogateError` comes through the builders for an input that holds a surrogate code point
+  without its pair.
+
 ## 0.10.2 — 2026-12-23
 
 **A patch**: no export, signature or type changes.

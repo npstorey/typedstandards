@@ -28,13 +28,16 @@
 import {
   verifyRecord,
   validateRegistry,
+  evaluateSignature,
   verifyLifecycleChain,
-  verifyKeyTrust,
+  evaluateKeyTrust,
+  provedTimeOf,
   legacyEmbeddedKeyTrust,
   parseInclusionProof,
   isKeyDerivedIdentifier,
   parseStrictJson,
   RepeatedMemberNameError,
+  type CarriedInclusionProof,
   type VerifyInput,
   type VerifyResult,
   type VerifySignatureEnvelope,
@@ -54,6 +57,7 @@ import {
   toResolvedSignal,
   resolveEnvelopeIntegrity,
   resolveSignature,
+  SIGNATURE_FAIL_REASON_LABELS,
   resolveKeyTrust,
   resolveTimestamp,
   classifyTimestamp,
@@ -74,12 +78,17 @@ import {
   BLOB_REFS_NOT_CHECKED_OFFLINE,
   CONTENT_FILE_NOT_CHECKED_OFFLINE,
   KEY_TRUST_BUNDLE_REGISTRY_NOT_USED,
+  KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH,
   KEY_TRUST_SUPPLIED_REGISTRY,
   SIGNER_IDENTITY_SUPPLIED_REGISTRY,
   LIFECYCLE_STATE_SIGNALS,
   LIFECYCLE_SOURCE_SIGNALS,
   ATTESTATION_AUTHORIZATION_SIGNALS,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS,
+  LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS,
+  LIFECYCLE_ATTESTATION_OTHER_RECORD,
+  LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS,
+  LIFECYCLE_REINSTATEMENT_UNMATCHED,
 } from './trust-signal.ts';
 import {
   BARE_ID_ANCHOR,
@@ -157,10 +166,16 @@ export interface Commitment {
   } | null;
   rfc3161Timestamp?: string | null;
   rekorEntryId?: string | null;
-  rekorInclusionProof?: string | null;
+  rekorInclusionProof?: CarriedInclusionProof | null;
   /** The Rekor entry's canonical leaf bytes (base64), carried so the browser can
    *  verify Merkle inclusion OFFLINE from the carried proof — no re-fetch (#119 P1). */
   rekorEntryBody?: string | null;
+  /** When the log accepted the entry (seconds), the log's signature over that time
+   *  (base64), and the entry's position in the whole log. The last is not the
+   *  `logIndex` inside `rekorInclusionProof`, the leaf's place in one tree. */
+  rekorIntegratedTime?: number | null;
+  rekorSignedEntryTimestamp?: string | null;
+  rekorLogIndex?: number | null;
   lifecycle?: CommitmentLifecycleState | null;
   /** Signed lifecycle attestation envelopes (#119 P3), carried so the browser
    *  resolves #10 to `source: 'attestation-chain'` offline — independently verifying
@@ -185,14 +200,31 @@ export type InputMode = 'hash' | 'url' | 'bundle';
 
 export class VerifyFlowError extends Error {}
 
+/** A record's file refused before check #1 for what its text is. It stops the
+ *  verification: it is not content that could not be fetched (check #1
+ *  `unavailable`), and no other commitment address is tried past it. */
+export class RefusedRecordTextError extends VerifyFlowError {}
+
+/** A record's file whose bytes are not UTF-8 text (specification §8.2). `source` is
+ *  how the message names what was read. */
+export class NotUtf8Error extends RefusedRecordTextError {
+  readonly source: string;
+
+  constructor(source: string) {
+    super(
+      `${source} is not UTF-8 text. A verifier refuses a record whose file is not UTF-8, before computing any hash (specification §8.2), so it was not verified.`,
+    );
+    this.name = 'NotUtf8Error';
+    this.source = source;
+  }
+}
+
 /** A record's JSON text that repeats a member name within an object, so it is not
  *  I-JSON (RFC 7493). A verifier refuses it before any hash is computed
  *  (specification §8.2, §9.2 check #1; typedstandards#145), because the envelope
  *  hash is computed over the parsed object and `JSON.parse` keeps only the last
- *  occurrence. It stops the verification: it is not content that could not be
- *  fetched (check #1 `unavailable`), and no other commitment address is tried past
- *  it. `source` is how the message names what was read. */
-export class NotIJsonError extends VerifyFlowError {
+ *  occurrence. `source` is how the message names what was read. */
+export class NotIJsonError extends RefusedRecordTextError {
   readonly source: string;
   readonly memberName: string;
   readonly pointer: string;
@@ -218,6 +250,26 @@ function parseRecordText(text: string, source: string): unknown {
     if (err instanceof RepeatedMemberNameError) throw new NotIJsonError(source, err);
     throw err;
   }
+}
+
+/** The text of a record's file, read as UTF-8 from its bytes: one byte order mark at
+ *  the very start is skipped, and bytes that are not UTF-8 are a `NotUtf8Error`
+ *  naming `source`. */
+function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new NotUtf8Error(source);
+  }
+}
+
+/** The text of an uploaded bundle, for `resolveInput`. A second byte order mark is
+ *  not JSON; it is refused here because the page trims the text it is given, and
+ *  `trim` removes one. */
+export async function readUploadedBundle(file: Pick<Blob, 'arrayBuffer'>): Promise<string> {
+  const text = decodeRecordBytes(await file.arrayBuffer(), 'That file');
+  if (text.startsWith('\ufeff')) throw new VerifyFlowError('That file is not valid JSON.');
+  return text;
 }
 
 // --- Input detection ------------------------------------------------------
@@ -280,8 +332,8 @@ export interface ResolvedInput {
 }
 
 /** GET a JSON document. `strict` names what a commitment or package read is, and
- *  parses its text with `parseRecordText`; the trust-registry reads pass none and
- *  keep `Response.json()`. */
+ *  reads its bytes with `decodeRecordBytes` and `parseRecordText`; the trust-registry
+ *  reads pass none and keep `Response.json()`. */
 async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' | 'package'): Promise<unknown> {
   let res: Awaited<ReturnType<typeof fetch>>;
   try {
@@ -312,7 +364,10 @@ async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' 
   // body decides (#140).
   if (!ct.includes('json') && !/^text\/plain\s*(;|$)/i.test(ct)) throw notJson();
   try {
-    if (strict) return parseRecordText(await res.text(), `The ${strict} at ${shortUrl(url)}`);
+    if (strict) {
+      const source = `The ${strict} at ${shortUrl(url)}`;
+      return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
+    }
     return await res.json();
   } catch (err) {
     if (err instanceof SyntaxError) throw notJson();
@@ -749,9 +804,9 @@ export async function resolveCommitment(
       // A caller-cancelled verification is not a failed candidate — trying the
       // next one would issue a request the user already asked us to stop making.
       if (signal?.aborted) throw err;
-      // Nor is a commitment refused as not I-JSON: it answered, and what it said is
-      // refused; another address must not stand in for it (#145).
-      if (err instanceof NotIJsonError) throw err;
+      // Nor is a commitment refused as not UTF-8 or not I-JSON: it answered, and what
+      // it said is refused; another address must not stand in for it (#145).
+      if (err instanceof RefusedRecordTextError) throw err;
       lastError = err;
     }
   }
@@ -801,10 +856,9 @@ export async function resolveInput(
   //                                                     commitment is still checkable
   //                                                     and an availability gap is not
   //                                                     tampering.
-  //   - a location fetches, but its text repeats a   → refused as not I-JSON (#145):
-  //     member name                                    the verification stops on a
-  //                                                     NotIJsonError, which is not
-  //                                                     unavailable content.
+  //   - a location fetches, but its file is not      → refused (#145): the verification
+  //     UTF-8 or its text repeats a member name        stops on a RefusedRecordTextError,
+  //                                                     which is not unavailable content.
   // verify-core's `envelopeIntegrity` distinguishes private vs. unfetchable from the
   // commitment shape (see buildVerifyInput); here we only fork the live step label.
   let pkg: Record<string, unknown> | null;
@@ -821,9 +875,9 @@ export async function resolveInput(
       pkgStep = { label: 'Fetched package blob', state: 'done' };
     } catch (err) {
       if (signal?.aborted) throw err; // a real cancellation still aborts.
-      // A package refused as not I-JSON was fetched: it is not unavailable content,
-      // and the verification stops on it (#145).
-      if (err instanceof NotIJsonError) throw err;
+      // A package refused as not UTF-8 or not I-JSON was fetched: it is not unavailable
+      // content, and the verification stops on it (#145).
+      if (err instanceof RefusedRecordTextError) throw err;
       pkg = null;
       pkgSource = { kind: 'fetched', url: commitment.packageUrl };
       pkgStep = { label: 'Content could not be fetched', state: 'skipped' };
@@ -1013,25 +1067,25 @@ export function hasKeyDerivedSigner(pkg: Record<string, unknown> | null | undefi
 }
 
 /** Map the resolved commitment + package to the verify-core input. The carried Rekor
- *  inclusion proof is parsed with verify-core's shared `parseInclusionProof` — the one
- *  guard the server route, this flow, and the backfill all share (#119 P4).
+ *  inclusion proof is passed as carried: verify-core tells an incomplete one from one
+ *  that does not hold. verify-core's shared `parseInclusionProof` (#119 P4) says here
+ *  only whether a usable proof is carried.
  *
  *  `opts.offline` (set for a fully self-contained bundle) makes verification
  *  OFFLINE-FIRST (#119 Q15): when the bundle carries the Rekor inclusion proof + entry
  *  body — which verify #8 cryptographically with no network — we drop `rekorEntryId` so
  *  `verifyRecord` skips its redundant online hash-parity re-fetch (verify.ts:212).
- *  The carried Merkle inclusion is strictly stronger than the online parity, and the
- *  `integratedTime` that fetch would yield isn't available offline anyway, so #5 bounds
- *  on the carried, verified RFC 3161 genTime instead. This is what makes a self-contained
+ *  The carried Merkle inclusion is strictly stronger than the online parity, and #5
+ *  bounds on the times the bundle proves: the verified RFC 3161 genTime, and the log's
+ *  time when the bundle carries the log's signature over it. This is what makes a self-contained
  *  bundle verify with TRULY zero network. Online (hosted/URL) verification is unchanged —
- *  `rekorEntryId` is kept, so the online parity + its integratedTime still apply. */
+ *  `rekorEntryId` is kept, so the online parity and the log's signed time still apply. */
 export function buildVerifyInput(
   commitment: Commitment,
   pkg: Record<string, unknown> | null,
   opts: { offline?: boolean } = {},
 ): VerifyInput {
-  const rekorInclusionProof = parseInclusionProof(commitment.rekorInclusionProof);
-  const carriedInclusion = !!(rekorInclusionProof && commitment.rekorEntryBody);
+  const carriedInclusion = !!(parseInclusionProof(commitment.rekorInclusionProof) && commitment.rekorEntryBody);
   const dropOnlineRekor = !!opts.offline && carriedInclusion;
   return {
     package: pkg,
@@ -1039,8 +1093,11 @@ export function buildVerifyInput(
     signature: commitment.signature ?? null,
     rfc3161Timestamp: commitment.rfc3161Timestamp ?? null,
     rekorEntryId: dropOnlineRekor ? null : (commitment.rekorEntryId ?? null),
-    rekorInclusionProof,
+    rekorInclusionProof: commitment.rekorInclusionProof ?? null,
     rekorEntryBody: commitment.rekorEntryBody ?? null,
+    rekorIntegratedTime: commitment.rekorIntegratedTime ?? null,
+    rekorSignedEntryTimestamp: commitment.rekorSignedEntryTimestamp ?? null,
+    rekorLogIndex: commitment.rekorLogIndex ?? null,
     lifecycle: commitment.lifecycle ?? null,
     // When the content is unavailable, tell verify-core WHY so #1 reads N/A (private)
     // vs. unconfirmed (unfetchable) rather than a false "altered". The signal is the
@@ -1058,8 +1115,12 @@ export function buildVerifyInput(
  * depth). The result is injected as `deps.lifecycleResolution` — the same mechanism
  * the civicaitools.org server uses for its DB-resolved chain — so the browser reaches
  * `source: 'attestation-chain'` having verified each node itself (hash, signature,
- * reachability). The target signer is the content node's `signer.identifier`; with
- * none, no attestation can signer-match, so the status honestly stays active.
+ * reachability). The target signer is the `signer.identifier` of the signed package
+ * `pkg`; with none there, no attestation can signer-match, so the status honestly stays
+ * active. When the package is not at hand (`pkg` is null) the signer is not known, and
+ * an attestation counts when the record's own key signed it: the key whose signature
+ * over the package hash verifies (spec §8.10.1). When that signature does not verify,
+ * none counts. The view's `signer` copy is not read.
  *
  * An attestation moves the status only when its signing key is bound to the signer
  * it names (typedstandards#113). What can bind it is passed to verify-core: the
@@ -1068,13 +1129,16 @@ export function buildVerifyInput(
  */
 export function resolveCarriedLifecycle(
   commitment: Commitment,
+  pkg: Record<string, unknown> | null,
   registry?: TrustRegistry,
   registryProvenance?: TrustRegistryProvenance,
 ): LifecycleResolution | undefined {
   const carried = commitment.lifecycleAttestations;
   if (!carried || carried.length === 0) return undefined;
-  const targetPublicKey = commitment.signature?.publicKey;
-  return verifyLifecycleChain(carried, commitment.packageHash, commitment.signer?.identifier ?? '', {
+  const signature = commitment.signature;
+  const signed = pkg || (signature && evaluateSignature(commitment.packageHash, signature.signature, signature.publicKey, signature.algorithm).valid);
+  const targetPublicKey = signed ? signature?.publicKey : undefined;
+  return verifyLifecycleChain(carried, commitment.packageHash, pkg ? (signerIdentifierOf(pkg) ?? '') : null, {
     ...(targetPublicKey ? { targetPublicKey } : {}),
     ...(registry && registryProvenance === 'declared-url' ? { registry, registryProvenance } : {}),
   });
@@ -1121,7 +1185,7 @@ export async function verifyResolved(resolved: ResolvedInput): Promise<{ input: 
   const result = await runVerify(
     input,
     resolved.registry,
-    resolveCarriedLifecycle(resolved.commitment, resolved.registry, resolved.registryProvenance),
+    resolveCarriedLifecycle(resolved.commitment, resolved.pkg, resolved.registry, resolved.registryProvenance),
     resolved.registryProvenance,
     { offline: resolved.fullyOffline },
   );
@@ -1206,6 +1270,7 @@ const REGISTRY_BACKED_STATUSES = new Set<KeyTrustStatus>([
   'deprecated_valid',
   'deprecated_invalid',
   'revoked',
+  'unknown_status',
   'unknown_key',
 ]);
 
@@ -1241,19 +1306,6 @@ export function keyTrustStalenessNote(
   const asOfInline = meta.generatedAt ? `, as of ${fmtAsOf(meta.generatedAt)}` : ' (date not stated)';
   const recheck = isHttpsUrl(meta.url) ? ' Re-check against the live registry to close both gaps.' : '';
   return `Read from the registry snapshot carried in this bundle${asOfInline}. It was not checked against the publisher’s domain, and a key revoked after that date cannot be reflected offline.${recheck}`;
-}
-
-/** The earliest verified "signed before" time the #5 check is bounded by — the min
- *  of the Rekor integratedTime and a verified RFC 3161 genTime (#119 P2a). Mirrors
- *  the derivation inside verify-core's `verifyRecord`, so a re-check reproduces
- *  the original #5 verdict exactly. Both are seconds since epoch. */
-function signedBeforeTimeOf(result: VerifyResult): number | undefined {
-  let t = result.rekorIntegratedTime;
-  if (result.rfc3161?.verified && result.rfc3161.genTime !== undefined) {
-    const genTimeSec = Math.floor(result.rfc3161.genTime / 1000);
-    t = t === undefined ? genTimeSec : Math.min(t, genTimeSec);
-  }
-  return t;
 }
 
 export interface KeyTrustRecheck {
@@ -1293,8 +1345,7 @@ export interface KeyTrustRecheck {
  * revoked key does.
  *
  * `input` is the verify-core input the verdict was computed from. Under a
- * key-derived signer (hub ADR-0030 §3-§4) the check is re-run through
- * `verifyRecord` with the live registry, so the key-derived rule applies, and the
+ * key-derived signer (hub ADR-0030 §3-§4) the key-derived rule applies, and the
  * registry counts as declared only when the URL is `https:`; from any other URL
  * it can lower the status, never raise it. Every other signer is re-checked only
  * against an `https:` URL: any other URL is part of the record, so it could only
@@ -1331,11 +1382,17 @@ export async function recheckKeyTrustLive(
   });
   const publicKey = commitment.signature?.publicKey;
   const kid = result.kid;
-  const live: KeyTrustResult = keyDerived
-    ? (rerun.keyTrust ?? legacyEmbeddedKeyTrust())
-    : publicKey && kid
-      ? verifyKeyTrust(publicKey, kid, signedBeforeTimeOf(result), liveRegistry)
-      : legacyEmbeddedKeyTrust();
+  const signedBefore = provedTimeOf(result);
+  const live: KeyTrustResult = publicKey
+    ? evaluateKeyTrust({
+        package: input.package ?? null,
+        publicKey,
+        ...(kid ? { kid } : {}),
+        ...(signedBefore !== undefined ? { signedBefore } : {}),
+        registry: liveRegistry,
+        registryProvenance: provenance,
+      })
+    : legacyEmbeddedKeyTrust();
   const generatedAt = registryGeneratedAt(liveRegistry);
   return {
     status: live.status,
@@ -1406,8 +1463,8 @@ export function canRecheckKeyTrust(meta: RegistryMeta, result: VerifyResult): bo
  * Whether verify-core set aside the registry carried in the bundle (#97): the signer's
  * identifier is derived from its key and matches it (#14 `key_derived_match`), a valid
  * registry came with the bundle, and #5 reads `registry_unavailable` — a bundle
- * registry cannot raise such a signer's key status (hub ADR-0030 §4 rule 3), so no
- * status was established. Read from the result, so the offer needs nothing else. A
+ * registry cannot raise such a signer's key status (hub ADR-0030 §4 rule 3), or it does
+ * not list the key, so no status was established. Read from the result, so the offer needs nothing else. A
  * key-derived identifier that does not match its key fails the package at #14, and
  * no re-check is offered for it.
  */
@@ -1442,8 +1499,9 @@ export interface CheckSignal {
  * the headline reads the signature itself.
  *
  * `keyDerived` is whether the signer's identifier is key-derived. It chooses #5's
- * descriptor, not its tier: the one it adds, KEY_TRUST_BUNDLE_REGISTRY_NOT_USED,
- * has the tier of the `registry_unavailable` it replaces. `offline` (a fully offline
+ * descriptor, not its tier: the two it adds, KEY_TRUST_BUNDLE_REGISTRY_NOT_USED and
+ * KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH, have the tier of the `registry_unavailable`
+ * they replace. `offline` (a fully offline
  * run, #105) likewise chooses #4's and #9's descriptors for a file that was not
  * requested, at the tier of one that could not be fetched.
  */
@@ -1470,16 +1528,18 @@ export function checkSignalsOf(
     );
   }
 
-  // #5: under a key-derived signer, a bundle registry verify-core set aside is said
-  // so; for every other signer, a status only a supplied registry confirmed reads as
+  // #5: under a key-derived signer, a registry that was read and established no status
+  // is said so; for every other signer, a status only a supplied registry confirmed reads as
   // supplied (#78).
   const keyTrust = result.keyTrust;
   add(
     '5',
     'Key trust',
     keyTrust && keyDerived
-      ? keyTrust.status === 'registry_unavailable' && registryMeta?.kind === 'inline' && registryMeta.available
-        ? KEY_TRUST_BUNDLE_REGISTRY_NOT_USED
+      ? keyTrust.status === 'registry_unavailable' && registryMeta?.available
+        ? registryMeta.kind === 'inline'
+          ? KEY_TRUST_BUNDLE_REGISTRY_NOT_USED
+          : KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH
         : resolveKeyTrust(keyTrust)
       : keyTrust && confirmedOnlyBySuppliedRegistry(keyTrust, registryMeta)
         ? KEY_TRUST_SUPPLIED_REGISTRY
@@ -1494,8 +1554,8 @@ export function checkSignalsOf(
   // #7: a caveat-class reason reads attention, every other token that did not verify
   // alarm (#104); `rollupVerdict` reads the same class for the headline (#94).
   add('7', 'Timestamp', resolveTimestamp(result.hasTimestamp, result.rfc3161?.verified ?? null, result.rfc3161?.reason));
-  if (result.hasRekor || result.rekorInclusion) {
-    add('8', 'Transparency log', resolveRekor(result.hasRekor, rekorInclusionVerifiedOffline(result), result.rekorVerified));
+  if (result.rekorCheck.status !== 'absent') {
+    add('8', 'Transparency log', resolveRekor(result.rekorCheck));
   }
   // #9 reads each reference's reason (#89): a file that could not be fetched is
   // attention, a mismatch or a malformed reference alarm. On a fully offline run no
@@ -1523,6 +1583,15 @@ export function checkSignalsOf(
   // corrected).
   const incomplete = eventsLackingFields(result);
   if (incomplete.length > 0) add('10', 'Lifecycle', lifecycleMissingFieldSignal(incomplete));
+  // A carried event that names this record and does not hold rejects it; one that names
+  // another record, and a reinstatement that names no withdrawal it can lift, are
+  // reported (spec §8.8.1, §8.10.1).
+  const failed = result.lifecycle.failedAttestations ?? [];
+  if (failed.some((f) => !f.nodeIdMatches)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS.false);
+  if (failed.some((f) => f.signatureValid === false)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.false);
+  if (failed.some((f) => f.signatureValid === null)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.null);
+  if (result.lifecycle.unmatchedReinstatements) add('10', 'Lifecycle', LIFECYCLE_REINSTATEMENT_UNMATCHED);
+  if (result.lifecycle.otherRecordAttestations) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_OTHER_RECORD);
   if (result.typeResolution) add('12', 'Node type', TYPE_RESOLUTION_SIGNALS[result.typeResolution.status]);
   // #14: a match against a registry the record supplied establishes nothing (#78); a
   // mismatch against it still alarms.
@@ -1609,12 +1678,6 @@ function lifecycleMissingFieldSignal(events: LifecycleResolution['chain']): Trus
   return { ...LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS.names_publisher, detail };
 }
 
-/** Whether #8's Merkle inclusion and signed checkpoint both verified offline. */
-function rekorInclusionVerifiedOffline(result: VerifyResult): boolean {
-  const incl = result.rekorInclusion;
-  return !!(incl && incl.inclusionVerified && incl.checkpointVerified);
-}
-
 /**
  * Build the per-check rows from the verdict + input. Each row carries the trust
  * signal (tier/label) AND the computed values the verifier saw — the "math".
@@ -1685,6 +1748,9 @@ export function buildCheckRows(
           ...(sig?.publicKey ? { full: sig.publicKey } : {}),
         },
         { label: 'Signs', value: 'the package hash' },
+        ...(result.signatureFailReason
+          ? [{ label: 'Reason', value: `${result.signatureFailReason} — ${SIGNATURE_FAIL_REASON_LABELS[result.signatureFailReason]}` }]
+          : []),
       ]),
     );
   } else {
@@ -1706,13 +1772,10 @@ export function buildCheckRows(
     const math: MathLine[] = [];
     if (ch.algorithms?.length) math.push({ label: 'Algorithms', value: ch.algorithms.join(', ') });
     if (ch.matched) math.push({ label: 'Matched', value: ch.matched });
-    if (ch.contentHash?.sha256)
-      math.push({
-        label: 'contentHash.sha256',
-        value: truncMiddle(ch.contentHash.sha256),
-        mono: true,
-        full: ch.contentHash.sha256,
-      });
+    const sha256 = ch.contentHash?.['sha256'];
+    if (typeof sha256 === 'string' && sha256) {
+      math.push({ label: 'contentHash.sha256', value: truncMiddle(sha256), mono: true, full: sha256 });
+    }
     rows.push(checkRow('4', math));
   }
 
@@ -1799,9 +1862,8 @@ export function buildCheckRows(
   // #8 — Rekor transparency log (DEEP: offline Merkle inclusion + signed checkpoint
   // when a proof is carried — #119 P1; otherwise online hash-parity). The row reflects
   // whichever depth was actually reached.
-  if (result.hasRekor || result.rekorInclusion) {
+  if (result.rekorCheck.status !== 'absent') {
     const incl = result.rekorInclusion;
-    const inclusionVerifiedOffline = rekorInclusionVerifiedOffline(result);
     const math: MathLine[] = [];
     if (result.rekorDetails?.logIndex !== undefined)
       math.push({ label: 'Log index', value: String(result.rekorDetails.logIndex), mono: true });
@@ -1811,8 +1873,14 @@ export function buildCheckRows(
       if (incl.origin) math.push({ label: 'Checkpoint origin', value: incl.origin });
       math.push({
         label: 'Inclusion proof',
-        value: inclusionVerifiedOffline ? 'verified offline against the signed checkpoint' : 'not verified',
+        value: incl.inclusionVerified && incl.checkpointVerified ? 'verified offline against the signed checkpoint' : 'not verified',
       });
+    }
+    if (result.rekorCheck.reason) math.push({ label: 'Reason', value: result.rekorCheck.reason, mono: true });
+    if (result.rekorTime.status === 'proved' && result.rekorTime.integratedTime !== undefined) {
+      math.push({ label: 'Log time (signature verified)', value: new Date(result.rekorTime.integratedTime * 1000).toISOString() });
+    } else if (result.rekorTime.status === 'not_proved') {
+      math.push({ label: 'Log time not proved', value: [result.rekorTime.reason, ...(result.rekorTime.fields ?? [])].join(' '), mono: true });
     }
     rows.push(checkRow('8', math.length ? math : [{ label: 'Status', value: 'checked' }]));
   }
@@ -1859,6 +1927,13 @@ export function buildCheckRows(
     for (const v of eventsLackingFields(result)) {
       math.push({ label: `Lacks ${(v.missingFields ?? []).join(', ')}`, value: truncMiddle(v.nodeId), mono: true, full: v.nodeId });
     }
+    const event = (label: string, nodeId: string) => math.push({ label, value: truncMiddle(nodeId), mono: true, full: nodeId });
+    for (const f of life.failedAttestations ?? []) {
+      if (!f.nodeIdMatches) event('Does not hash to its id', f.nodeId);
+      if (f.signatureValid !== true) event(f.signatureValid === null ? 'Unsigned' : 'Signature does not verify', f.nodeId);
+    }
+    for (const id of life.unmatchedReinstatements ?? []) event('Reinstatement set aside', id);
+    for (const o of life.otherRecordAttestations ?? []) event('Names another record', o.nodeId);
     rows.push(checkRow('10', math));
   }
 
@@ -1942,7 +2017,8 @@ export interface Verdict {
  * Roll the per-check verdicts into one headline (P5 glance layer). An alarm on any
  * load-bearing integrity check fails the package; a fully-green signed core
  * verifies; a signed-but-intact package with unconfirmed elements reads as
- * "verified, with caveats"; an unsigned package reads calm.
+ * "verified, with caveats"; one supplied with no signature is rejected, under its own
+ * headline, "Not signed" (specification §9.1.1, row #2).
  *
  * Envelope integrity is TRI-STATE (#21): only `altered` (bytes present, hash
  * MISMATCHES) alarms. Content that is `unavailable` — private by design, or simply
@@ -1967,10 +2043,15 @@ export interface Verdict {
  *   - #7: a timestamp token that does not verify for this package fails it; one whose
  *     only fault is an authority this verifier does not pin, intermediates it lacks
  *     or an algorithm it does not check caveats (`classifyTimestamp`, #94 D1).
+ *   - #8: a log proof that does not hold for this package fails it; an incomplete one,
+ *     a log this verifier does not pin or cannot reach caveats (`rekorCheck`).
  *   - #9: a referenced file fetched and not matching, or a malformed reference,
  *     fails; one that could not be fetched caveats, as #4 reads the same fact
  *     (`blobRefsOnlyUnfetched`, #89 D2).
  *   - #6: an envelope kid that differs from `metadata.signingKeyId` fails (#88).
+ *   - #10: a carried lifecycle event that names this record and does not hash to its id,
+ *     or whose signature does not verify, fails; one naming another record caveats.
+ *   - #15: a capture method outside its profile's vocabulary fails.
  */
 export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNSTATED_REGISTRY): Verdict {
   const integrity = result.envelopeIntegrity;
@@ -1992,13 +2073,21 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
     (result.blobRefsVerified === false && !blobRefsOnlyUnfetched(result.blobRefs ?? [])) ||
     // A timestamp token that does not verify for this package (#94).
     classifyTimestamp(result.hasTimestamp, result.rfc3161) === 'fails' ||
+    // A transparency-log proof that does not hold for this package (§9.2 check #8).
+    result.rekorCheck.status === 'failed' ||
+    // A carried lifecycle event that names this record and does not hold (§9.2 check #10).
+    (result.lifecycle?.failedAttestations?.length ?? 0) > 0 ||
+    // A capture method outside the profile's vocabulary (§9.2 check #15).
+    result.captureMethodVocab?.status === 'captureMethod_unknown' ||
     // The envelope kid is not the one the package signs (#88).
     result.signingKeyIdConsistency?.status === 'signingKeyId_mismatch' ||
     result.signerIdentity?.status === 'signer_identity_mismatch' ||
     // Hub ADR-0030 §3: the identifier does not name the key that signed — fatal.
     result.signerIdentity?.status === 'key_derived_mismatch' ||
     result.keyTrust?.status === 'revoked' ||
-    result.keyTrust?.status === 'deprecated_invalid';
+    result.keyTrust?.status === 'deprecated_invalid' ||
+    result.keyTrust?.status === 'unknown_status' ||
+    result.keyTrust?.status === 'unknown_key';
 
   if (alarm) {
     return {
@@ -2011,9 +2100,9 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
 
   if (result.signatureValid === null && !result.hasSigning) {
     return {
-      tier: 'normal',
+      tier: 'alarm',
       headline: 'Not signed',
-      detail: 'This package carries no signature, so there is nothing to verify cryptographically.',
+      detail: 'No signature was supplied with this record, so it is rejected.',
     };
   }
 

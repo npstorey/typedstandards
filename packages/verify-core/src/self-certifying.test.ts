@@ -38,7 +38,7 @@ import {
   type TrustRegistryProvenance,
   type VerifyResult,
 } from './index.ts';
-import { applyKeyDerivedRegistryRule, applySelfCertifiedKeyTrust } from './self-certifying.ts';
+import { keyDerivedKeyTrust } from './self-certifying.ts';
 
 const hexToBytes = (hex: string) =>
   Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16)));
@@ -75,12 +75,13 @@ const adr0028Registry = JSON.parse(new TextDecoder().decode(REGISTRY_FIXTURE_BYT
 
 // --- 1. The eighth status ---------------------------------------------------
 
-test('KEY_TRUST_STATUSES has eight values, self_certified last', () => {
+test('KEY_TRUST_STATUSES has nine values, self_certified last', () => {
   assert.deepEqual(KEY_TRUST_STATUSES, [
     'active',
     'deprecated_valid',
     'deprecated_invalid',
     'revoked',
+    'unknown_status',
     'unknown_key',
     'registry_unavailable',
     'legacy_embedded',
@@ -243,7 +244,7 @@ test('a key-derived identifier under a tier other than pseudonymous is never sel
     assert.equal(none.keyTrust?.status, 'registry_unavailable', bindingTier);
     assert.equal(none.signerIdentity?.status, 'key_derived_match', bindingTier);
     const noKid = await verifyCanary(buildCanary({ identifierKey: KEY_A, signingKey: KEY_A, bindingTier, kid: null }));
-    assert.equal(noKid.keyTrust?.status, 'legacy_embedded', bindingTier);
+    assert.deepEqual(noKid.keyTrust, { status: 'registry_unavailable', verified: false }, bindingTier);
   }
 });
 
@@ -324,9 +325,12 @@ test('G2-B: a registry fetched from the declared URL listing the key active yiel
 
 test('G2-B: a registry that does not list the key changes nothing, from either source', async () => {
   const c = buildCanary({ identifierKey: KEY_A, signingKey: KEY_A });
+  const other = buildCanary({ identifierKey: KEY_A, signingKey: KEY_A, bindingTier: 'platform' });
   for (const provenance of [undefined, 'bundle', 'declared-url'] as const) {
     const r = await verifyCanary(c, adr0028Registry, provenance);
     assert.deepEqual(r.keyTrust, { status: 'self_certified', verified: false, kid: c.kid }, String(provenance));
+    const o = await verifyCanary(other, adr0028Registry, provenance);
+    assert.deepEqual(o.keyTrust, { status: 'registry_unavailable', verified: false, kid: other.kid }, `platform/${String(provenance)}`);
   }
 });
 
@@ -384,46 +388,27 @@ test('without the package, no key-derived check runs: key trust is the envelope-
 });
 
 test('rules 2-3 as a table over every registry-path verdict', () => {
-  const base = (status: KeyTrustResult['status']): KeyTrustResult => ({
-    status,
-    verified: status === 'active' || status === 'deprecated_valid',
-    kid: 'k',
-  });
-  const expectFor: Record<string, { bundle: string; declared: string }> = {
-    active: { bundle: 'self_certified', declared: 'active' },
-    deprecated_valid: { bundle: 'self_certified', declared: 'deprecated_valid' },
+  // `null`: the verdict does not count, and the answer is what the envelope alone gives.
+  const expectFor: Record<KeyTrustResult['status'], { bundle: string | null; declared: string | null }> = {
+    active: { bundle: null, declared: 'active' },
+    deprecated_valid: { bundle: null, declared: 'deprecated_valid' },
     deprecated_invalid: { bundle: 'deprecated_invalid', declared: 'deprecated_invalid' },
     revoked: { bundle: 'revoked', declared: 'revoked' },
-    unknown_key: { bundle: 'self_certified', declared: 'self_certified' },
-    registry_unavailable: { bundle: 'self_certified', declared: 'self_certified' },
-    legacy_embedded: { bundle: 'self_certified', declared: 'self_certified' },
+    unknown_status: { bundle: 'unknown_status', declared: 'unknown_status' },
+    unknown_key: { bundle: null, declared: null },
+    registry_unavailable: { bundle: null, declared: null },
+    legacy_embedded: { bundle: null, declared: null },
+    self_certified: { bundle: null, declared: null },
   };
-  for (const [status, want] of Object.entries(expectFor)) {
-    const b = base(status as KeyTrustResult['status']);
-    assert.equal(applySelfCertifiedKeyTrust(b, 'pseudonymous', undefined).status, want.bundle, status);
-    assert.equal(applySelfCertifiedKeyTrust(b, 'pseudonymous', 'bundle').status, want.bundle, status);
-    assert.equal(applySelfCertifiedKeyTrust(b, 'pseudonymous', 'declared-url').status, want.declared, status);
-    // Any other tier (G2-B at any tier): a declared-URL registry decides; a
-    // bundle-carried or provenance-less one may only lower, and a raising
-    // verdict from it reads as the envelope alone (`registry_unavailable`).
-    const otherTier = { ...want, bundle: want.bundle === 'self_certified' ? status : want.bundle };
-    if (status === 'active' || status === 'deprecated_valid') otherTier.bundle = 'registry_unavailable';
-    for (const provenance of [undefined, 'bundle'] as const) {
-      const o = applySelfCertifiedKeyTrust(b, 'oauth', provenance);
-      assert.equal(o.status, otherTier.bundle, `oauth/${provenance}/${status}`);
-      if (o.status !== status) assert.deepEqual(o, { status: 'registry_unavailable', verified: false, kid: 'k' });
-      else assert.equal(o, b);
+  assert.deepEqual(Object.keys(expectFor).sort(), [...KEY_TRUST_STATUSES].sort());
+  const envelopeAlone: KeyTrustResult = { status: 'self_certified', verified: false };
+  for (const [status, want] of Object.entries(expectFor) as Array<[KeyTrustResult['status'], { bundle: string | null; declared: string | null }]>) {
+    const verdict: KeyTrustResult = { status, verified: status === 'active' || status === 'deprecated_valid', kid: 'k' };
+    for (const provenance of [undefined, 'bundle', 'declared-url'] as const) {
+      const expected = want[provenance === 'declared-url' ? 'declared' : 'bundle'] === null ? envelopeAlone : verdict;
+      assert.equal(keyDerivedKeyTrust(verdict, provenance, envelopeAlone), expected, `${provenance}/${status}`);
     }
-    assert.equal(applySelfCertifiedKeyTrust(b, 'oauth', 'declared-url'), b, status);
-    const out = applySelfCertifiedKeyTrust(b, 'pseudonymous', 'bundle');
-    if (out.status === 'self_certified') assert.equal(out.verified, false);
   }
-  // A raising verdict with no kid (not reachable from verifyRecord, which only
-  // consults a registry with a kid) reads as legacy_embedded.
-  assert.deepEqual(
-    applySelfCertifiedKeyTrust({ status: 'active', verified: true }, 'oauth', 'bundle'),
-    { status: 'legacy_embedded', verified: false },
-  );
 });
 
 const OTHER_TIERS = ['oauth', 'orcid', 'did-web', 'notarized', 'platform', 'organization'];
@@ -483,11 +468,6 @@ test('G2-B under a mismatch: a bundle-carried or provenance-less registry only l
     assert.equal(declared.keyTrust?.verified, true, bindingTier);
     assert.equal(declared.signerIdentity?.status, 'key_derived_mismatch', bindingTier);
   }
-  // With no kid, an ignored raising verdict reads as the envelope alone.
-  assert.deepEqual(applyKeyDerivedRegistryRule({ status: 'active', verified: true }, 'bundle'), {
-    status: 'legacy_embedded',
-    verified: false,
-  });
 });
 
 // --- 4. The ADR-0028 package is unaffected ---------------------------------

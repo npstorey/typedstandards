@@ -6,6 +6,68 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## 0.18.0 — 2026-12-28
+
+**A minor bump**: new exports and result fields, and checks #2, #4, #5, #7, #8, #10 and #14 give another
+status for some records. Section numbers are the specification's. The library gives no overall answer; the
+statuses named here as failing are the ones `@typedstandards/cli` 0.6.0 and typedstandards.org's verifier fail.
+
+- **Check #2 (§8.3.1): one form for a signature.** `signature` and `publicKey` are RFC 4648 section 4 base64:
+  the standard alphabet, `=` padding, no white space, 64 and 44 bytes. `algorithm` is `Ed25519ph` or
+  `Ed25519`, spelled so; an absent label is read as `Ed25519ph`, any other value is `unsupported_algorithm`,
+  and no other algorithm is tried. The new `signatureFailReason` says why a signature fails, on
+  `VerifyResult`, `AttestationVerifyResult` and `AttestationCheck`.
+- **A package or an attestation that holds a surrogate code point without its pair has no hash (§8.2)**, on
+  either chain. `computeEnvelopeHash` and `jcs` throw `UnpairedSurrogateError`, which gives the place as a JSON
+  Pointer, and so do the functions that compute that hash: `recomputePackageHash`, `verifyRecord`,
+  `verifyLifecycleChain`, `verifyAttestationNode` and `checkAttestationNode`.
+- **Check #4 (§8.2): any JSON object in `contentHash` puts the package on the RFC 8785 chain**, an empty one
+  included. With no `sha256` member it reads `contentHash_no_supported_algorithm`; a `sha256` that is not a
+  string is `content_hash_mismatch`. `isMultihashContentHash` and `ContentHashCheck.contentHash` type the
+  members as `unknown`; they were `string`.
+- **Check #5 (§8.3.3): how a key is looked up.** An entry lists the key when its `kid` is the same text and its
+  `publicKey` decodes to the same bytes. Of several, the most restrictive decides: `revoked`, then the new
+  verdict `unknown_status` (any status the specification does not define, an absent one included), then
+  `deprecated` by the earliest date, then `active`. An envelope with no `kid` is looked up by its key.
+- **Check #5: a signer whose identifier is derived from its key is looked up in the same way**, with a `kid` or
+  without. From a document fetched from the package's declared address every status counts; from any other,
+  only `revoked`, `deprecated_invalid` and `unknown_status` do. When the key is not listed, no document is held
+  or the status does not count, a match at `pseudonymous` reads `self_certified`, and any other such signer
+  reads `registry_unavailable`, or `legacy_embedded` for a pre-v0.1 package with no `kid`. `unknown_key` is not
+  reported for such a signer.
+- **Check #5: a `deprecated` key needs a proved time earlier than `deprecatedAt`.** A proved time is a verified
+  RFC 3161 token's, or the transparency log's when the log's own signature over it verifies;
+  `metadata.createdAt` is never one. `deprecatedAt` is an RFC 3339 date-time with a time of day and an offset;
+  with any other value, or no proved time, the key reads `deprecated_invalid`.
+- **The transparency log's time.** `VerifyInput` takes `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and
+  `rekorLogIndex` (the entry's position in the whole log). `rekorTime`, on every result, reads `absent`,
+  `proved`, or `not_proved` with a reason. `rekorIntegratedTime` is returned only when it is proved.
+- **Check #7 reads a `TimeStampToken` alone** as it reads the `TimeStampResp` around it.
+- **Check #8 ends in one status**, in the new `rekorCheck` on every result: `absent`, `included`, `matched`,
+  `failed` or `unconfirmed`, with a reason for the last two. A proof supplied in full that does not hold for
+  the package is `failed`; an incomplete one, a checkpoint with no signature line of a pinned key, and a log
+  that cannot be read are `unconfirmed`. `rekorInclusionProof` is JSON text or a JSON object.
+- **Check #10 (§8.8.1, §8.10.1): a `reinstates` moves the status only when its `priorWithdrawalNodeId` is the
+  latest withdrawal before it** that the record's signer made. The chain is ordered by `metadata.createdAt`,
+  compared as a time, then by `nodeId`. A caller of `resolveLifecycleFromChain` passes the pointer on each
+  `reinstates` view.
+- **Check #10: a withdrawal by the record's signer whose `createdAt` is absent or is not an RFC 3339 date-time
+  stands**, whatever else is in the chain. No reinstatement lifts it, one that names it included, and no
+  supersession replaces it. A `reinstates` with such a `createdAt` lifts nothing, and is listed in
+  `unmatchedReinstatements`.
+- **Check #10: a record whose package is not at hand (§8.10.1).** `verifyLifecycleChain` takes `null` for the
+  signer identifier. An attestation then counts when `targetPublicKey` signed it, whatever signer it names, and
+  no other counts. Pass that key only when the record's own signature verifies under it.
+- **Check #10: new fields.** `LifecycleResolution` gains `unmatchedReinstatements`, `failedAttestations` and
+  `otherRecordAttestations`, each absent when empty. `verifyAttestationNode` reads an empty `signature` or
+  `publicKey` as a signature that fails; `signatureValid` is `null` only when there is no envelope.
+- **Check #14: `checkSignerIdentity` finds an entry only when it is given the public key**, by the lookup of
+  check #5, so it also reads the entry of an envelope with no `kid`. A lifecycle attestation by a key-derived
+  signer whose envelope has no `kid` is bound by derivation alone, and no document is read for it.
+- **New exports:** `evaluateSignature`, `SIGNATURE_FAIL_REASONS`, `findUnpairedSurrogate`,
+  `UnpairedSurrogateError`, `evaluateKeyTrust`, `decidingEntries`, `keyTrustAt`, `samePublicKey`,
+  `provedTimeOf`, `readInclusionProof`, `REKOR_REASON_STATUS`, and their types. None is removed.
+
 ## 0.17.1 — 2026-12-23
 
 **A patch**: no export, signature or type changes.

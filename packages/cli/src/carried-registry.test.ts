@@ -1,9 +1,8 @@
 // `verify` follows checks #14 and #15 (spec §9.2, §8.3.3). A trust registry carried in
-// the file is read only to refuse a record: a key it lists as revoked, a key it lists as
-// deprecated before the record's own signed creation time, or an identity other than the
-// one the record claims. It never vouches for a key, and stderr says so. Where the
-// specification does not settle a case, the reading is the one a view without a registry
-// gets. A capture method outside its profile's vocabulary is refused.
+// the file is read only to refuse a record: a key it does not list, a key it lists as
+// revoked or with a status §8.3.3 does not define, a key it lists as deprecated when no
+// proved time is earlier than the deprecation, or an identity other than the one the
+// record claims. It never vouches for a key, and stderr says so. A capture method outside its profile's vocabulary is refused.
 //
 // Every record is signed in the test under the public RFC 8032 test seed and the
 // harness's fixed clock (2026-09-26T12:00:00.000Z), so each run signs the same bytes.
@@ -76,6 +75,20 @@ async function assertUnchanged(record: Signed, registry: unknown, says: RegExp):
   assert.match(carried.err, says);
 }
 
+/** The record is refused for this one reason, and stderr says why. */
+async function assertRefused(record: Signed, registry: unknown, failure: string, says: RegExp): Promise<void> {
+  const r = await verifyWith(record, registry);
+  assert.equal(r.code, EXIT.verificationFailed, r.err);
+  assert.deepEqual(r.failures, [failure]);
+  assert.match(r.err, says);
+}
+
+/** A key the registry does not list: refused, unless the identifier is derived from it. */
+async function assertUnlisted(signer: 'did:key' | 'registry', record: Signed, registry: unknown): Promise<void> {
+  if (signer === 'did:key') await assertUnchanged(record, registry, /the trust registry in the file does not list the signing key$/m);
+  else await assertRefused(record, registry, '#5 unknown_key', /does not list the signing key, so the record is refused/);
+}
+
 // RFC 8032 §7.1 TEST 2's published public key, as the envelope's base64 SPKI.
 const OTHER_KEY = Buffer.concat([
   Buffer.from('302a300506032b6570032100', 'hex'),
@@ -103,17 +116,16 @@ for (const signer of ['did:key', 'registry'] as const) {
     await assertUnchanged(record, { keys: [entry(record)] }, /lists the signing key as active\. A registry carried in the file cannot vouch for a key, so this adds nothing/);
   });
 
-  test(`${signer} signer: a key deprecated before the record's own creation time is refused; one deprecated later is not`, async () => {
+  test(`${signer} signer: a deprecated key is refused without a proved time, whatever creation time the record gives`, async () => {
     const record = await signed(signer);
     assert.equal(record.package.metadata['createdAt'], CREATED_AT);
-    const before = await verifyWith(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt: '2026-09-26T11:59:59.999Z' })] });
-    assert.equal(before.code, EXIT.verificationFailed, before.err);
-    assert.deepEqual(before.failures, ['#5 deprecated_invalid']);
-    assert.match(before.err, /deprecated since 2026-09-26T11:59:59\.999Z, and the record says it was created after that, at 2026-09-26T12:00:00\.000Z, so the record is refused/);
-
-    // Created before the deprecation, or at that instant, with no proof of the signing time: not settled.
-    for (const deprecatedAt of [CREATED_AT, '2026-10-01T00:00:00.000Z']) {
-      await assertUnchanged(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, /lists the signing key as deprecated.*the record is not refused, and the key is not vouched for/);
+    for (const deprecatedAt of ['2026-09-26T11:59:59.999Z', CREATED_AT, '2026-10-01T00:00:00.000Z']) {
+      await assertRefused(
+        record,
+        { keys: [entry(record, { status: 'deprecated', deprecatedAt })] },
+        '#5 deprecated_invalid',
+        new RegExp(`deprecated since ${deprecatedAt}, and no proved time shows that the record was signed before that, so the record is refused`),
+      );
     }
   });
 
@@ -127,33 +139,33 @@ for (const signer of ['did:key', 'registry'] as const) {
     assert.match(r.err, /records the identity "platform:someone-else" .* the record claims /);
   });
 
-  test(`${signer} signer: a status the specification does not define is not used`, async () => {
+  test(`${signer} signer: a status the specification does not define is refused`, async () => {
     const record = await signed(signer);
     for (const status of ['Active', 'REVOKED', 'retired', '', 7, null]) {
-      await assertUnchanged(record, { keys: [entry(record, { status })] }, /which the specification does not define, so it is not used/);
+      await assertRefused(record, { keys: [entry(record, { status })] }, '#5 unknown_status', /which the specification does not define, so the record is refused/);
     }
     const { status: _status, ...none } = entry(record);
-    await assertUnchanged(record, { keys: [none] }, /gives the signing key no status, .* so it is not used/);
+    await assertRefused(record, { keys: [none] }, '#5 unknown_status', /gives the signing key no status, .* so the record is refused/);
   });
 
-  test(`${signer} signer: a deprecation date that is missing or is not a UTC-anchored time settles nothing`, async () => {
+  test(`${signer} signer: a deprecation date that is missing or is not an RFC 3339 date-time refuses`, async () => {
     const record = await signed(signer);
-    for (const deprecatedAt of [null, 'last week', 5, '2026-09-25T08:00:00']) {
-      await assertUnchanged(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, /the record is not refused, and the key is not vouched for/);
+    for (const deprecatedAt of [null, 'last week', 5, '2026-09-25T08:00:00', '2026-10-01']) {
+      await assertRefused(record, { keys: [entry(record, { status: 'deprecated', deprecatedAt })] }, '#5 deprecated_invalid', /so the record is refused/);
     }
   });
 
-  test(`${signer} signer: an entry with the key id and another public key says nothing about the signing key's status`, async () => {
+  test(`${signer} signer: an entry with the key id and another public key does not list the signing key`, async () => {
     const record = await signed(signer);
     for (const status of ['active', 'deprecated', 'revoked']) {
-      await assertUnchanged(record, { keys: [entry(record, { publicKey: OTHER_KEY, status, deprecatedAt: '2026-01-02T00:00:00.000Z' })] }, /with a different public key, so its status is not used/);
+      await assertUnlisted(signer, record, { keys: [entry(record, { publicKey: OTHER_KEY, status, deprecatedAt: '2026-01-02T00:00:00.000Z' })] });
     }
   });
 
-  test(`${signer} signer: a registry that does not list the key, or cannot be read, changes nothing`, async () => {
+  test(`${signer} signer: a registry that does not list the key refuses it, unless the identifier is derived from the key; one that cannot be read changes nothing`, async () => {
     const record = await signed(signer);
-    await assertUnchanged(record, { keys: [] }, /the trust registry in the file does not list the signing key/);
-    await assertUnchanged(record, { keys: [entry(record, { kid: 'example:another' })] }, /does not list the signing key/);
+    await assertUnlisted(signer, record, { keys: [] });
+    await assertUnlisted(signer, record, { keys: [entry(record, { kid: 'example:another' })] });
     for (const unreadable of [{ keys: 'none' }, {}, [], 'registry', { keys: [null] }, { keys: [{ kid: KID }] }]) {
       await assertUnchanged(record, unreadable, /the trust registry in the file is not a list of keys, so it is not used/);
     }
@@ -172,30 +184,25 @@ for (const signer of ['did:key', 'registry'] as const) {
   });
 }
 
-test('an entry that matches the key id alone: check #14 compares the identity by key id, and for a did:key signer by the key id and the key', async () => {
+test('check #14 compares the identity in the entry for the signing key, wherever it stands in the list', async () => {
   const other = { publicKey: OTHER_KEY, signerIdentity: { bindingTier: 'platform', identifier: 'platform:someone-else', displayName: 'Another' } };
   const registered = await signed('registry');
-  const r = await verifyWith(registered, { keys: [entry(registered, other)] });
-  assert.equal(r.code, EXIT.verificationFailed, r.err);
-  assert.deepEqual(r.failures, ['#14 signer_identity_mismatch']);
-  // An entry for the signing key itself is the one compared, wherever it stands in the list.
-  await assertUnchanged(registered, { keys: [entry(registered, other), entry(registered)] }, /lists the signing key as active/);
-
-  // Two entries for the key id, neither with the signing key, one with the claimed identity.
-  const claimed = entry(registered, { publicKey: OTHER_KEY });
-  for (const keys of [[claimed, entry(registered, other)], [entry(registered, other), claimed]]) {
-    await assertUnchanged(registered, { keys }, /with a different public key/);
+  // The key id with another key is not an entry for this one: check #5 refuses, not check #14.
+  await assertUnlisted('registry', registered, { keys: [entry(registered, other)] });
+  for (const keys of [[entry(registered, other), entry(registered)], [entry(registered), entry(registered, other)]]) {
+    await assertUnchanged(registered, { keys }, /lists the signing key as active/);
   }
-
   const derived = await signed('did:key');
-  await assertUnchanged(derived, { keys: [entry(derived, other)] }, /with a different public key/);
+  await assertUnlisted('did:key', derived, { keys: [entry(derived, other)] });
 });
 
-test('a verified timestamp from before the deprecation: the key is not refused, whatever creation time the record gives', async () => {
+test('a proved time from before the deprecation: the key is not refused, whatever creation time the record gives', async () => {
   const record = await signed('registry');
   const registry = { keys: [entry(record, { status: 'deprecated', deprecatedAt: '2026-09-26T11:00:00.000Z' })] };
-  const at = (time: string) => readCarriedRegistry(registry, { package: record.package, signature: record.signature, timestampedAt: Date.parse(time) });
+  const at = (time: string) => readCarriedRegistry(registry, { package: record.package, signature: record.signature, signedBefore: Date.parse(time) });
   assert.equal(at('2026-09-26T10:00:00.000Z').keyTrust, undefined);
+  assert.match(at('2026-09-26T10:00:00.000Z').notes.join(' '), /deprecated since 2026-09-26T11:00:00\.000Z, and the record was signed before that\. A registry carried in the file cannot vouch/);
+  assert.equal(at('2026-09-26T11:00:00.000Z').keyTrust?.status, 'deprecated_invalid');
   assert.equal(at('2026-09-26T11:30:00.000Z').keyTrust?.status, 'deprecated_invalid');
 });
 
@@ -205,10 +212,30 @@ test('an entry with no recorded identity is not compared with the record\'s sign
   await assertUnchanged(record, { keys: [bare] }, /lists the signing key as active/);
 });
 
-test('a signature that names no key id cannot be looked up in the carried registry, and stderr says so', async () => {
+for (const signer of ['did:key', 'registry'] as const) {
+  test(`${signer} signer: a signature that names no key id is looked up by its key`, async () => {
+    const record = await signed(signer);
+    const { kid: _kid, ...signature } = record.signature;
+    const noKid = { ...record, signature: signature as Signed['signature'] };
+    const listed = (change: Json = {}) => ({ keys: [entry(record, { kid: 'example:any', ...change })] });
+    await assertUnchanged(noKid, listed(), /lists the signing key as active/);
+    await assertRefused(noKid, listed({ status: 'revoked' }), '#5 revoked', /lists the signing key as revoked/);
+    await assertRefused(noKid, listed({ status: 'deprecated', deprecatedAt: '2026-10-01T00:00:00.000Z' }), '#5 deprecated_invalid', /no proved time shows/);
+    await assertRefused(noKid, listed({ status: 'retired' }), '#5 unknown_status', /which the specification does not define/);
+    await assertRefused(noKid, listed({ signerIdentity: { bindingTier: 'platform', identifier: 'platform:someone-else', displayName: 'Another' } }), '#14 signer_identity_mismatch', /records the identity "platform:someone-else"/);
+    await assertUnlisted(signer, noKid, listed({ publicKey: OTHER_KEY }));
+    const alone = (await verifyWith(noKid)).document.checks.keyTrust;
+    assert.deepEqual(alone, { status: signer === 'did:key' ? 'self_certified' : 'registry_unavailable', verified: false }, 'with no registry the key is not checked');
+  });
+}
+
+test('a record signed before v0.1 with no key id: a key that is not listed is not refused', async () => {
   const record = await signed('registry');
   const { kid: _kid, ...signature } = record.signature;
-  await assertUnchanged({ ...record, signature: signature as Signed['signature'] }, { keys: [entry(record, { status: 'revoked' })] }, /names no key id, so the trust registry in the file is not used/);
+  const { contentHash: _contentHash, ...pkg } = record.package;
+  const input = { package: pkg, signature: signature as Signed['signature'] };
+  assert.equal(readCarriedRegistry({ keys: [] }, input).keyTrust, undefined);
+  assert.equal(readCarriedRegistry({ keys: [] }, { ...input, package: record.package }).keyTrust?.status, 'unknown_key');
 });
 
 /** A record signed again over a changed package: what another tool could have signed. */

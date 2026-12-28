@@ -16,9 +16,10 @@
 // signed attestation chain independently in the browser is civic-ai-tools-website#119.
 
 import { computeEnvelopeHash } from './canonicalization.ts';
-import { extractRawPublicKey, verifySignature } from './signature.ts';
+import { evaluateSignature, samePublicKey, type SignatureFailReason } from './signature.ts';
 import { checkSignerIdentity } from './checks.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
+import { dateTimeMillis } from './date-time.ts';
 import { verifyKeyTrust } from './trust-registry.ts';
 import {
   ATTESTATION_WITHDRAWS,
@@ -80,7 +81,8 @@ export interface LifecycleAttestationView {
    *  elsewhere. */
   keyBound?: boolean;
   /** Set by `verifyLifecycleChain`: the node's `signer.identifier` equals the
-   *  target's, whether or not its key is bound. Absent on views built elsewhere. */
+   *  target's, whether or not its key is bound; or, where the target's signer is not
+   *  known, the target's own key signed the node. Absent on views built elsewhere. */
   namesTarget?: boolean;
   /** Set by `verifyLifecycleChain`: each payload field §8.12.1 requires of the
    *  node's sub-type (`ATTESTATION_REQUIRED_FIELDS`) that the node lacks (absent,
@@ -89,13 +91,44 @@ export interface LifecycleAttestationView {
   missingFields?: string[];
 }
 
+/** A carried entry that names the record and does not hold (spec §8.8.1): its `nodeId`
+ *  is not its node's envelope hash, or its signature does not verify. */
+export interface FailedLifecycleAttestation {
+  /** The entry's own `nodeId`, as carried. */
+  nodeId: string;
+  type: string;
+  nodeIdMatches: boolean;
+  /** Null when the entry carries no signature envelope. */
+  signatureValid: boolean | null;
+  /** Why the signature fails (spec §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
+}
+
+/** A carried entry whose node names another record, or none: set aside. */
+export interface OtherRecordAttestation {
+  nodeId: string;
+  type: string;
+  targetNodeId?: string;
+}
+
 export interface LifecycleResolution {
   status: LifecycleStatus;
   /** Which representation determined the status (see `LIFECYCLE_SOURCES`). */
   source: LifecycleSource;
-  /** The ordered lifecycle attestation chain (envelope-timestamp asc, ties by
-   *  nodeId lexicographic). Empty for the legacy-columns / none sources. */
+  /** The ordered lifecycle attestation chain (`metadata.createdAt`, earliest first,
+   *  ties by nodeId). Empty for the legacy-columns / none sources. */
   chain: LifecycleAttestationView[];
+  /** The `nodeId` of each signer-matched `reinstates` that does not name the latest
+   *  signer-matched `withdraws` before it, or whose own `createdAt` or that withdrawal's
+   *  is not an RFC 3339 date-time (spec §8.10.1, `reinstatement_unmatched`): it
+   *  stays in the chain and does not move the status. Absent when there is none. */
+  unmatchedReinstatements?: string[];
+  /** Set by `verifyLifecycleChain`: the entries that name this record and do not hold.
+   *  Any one rejects the record (spec §9.2 check #10). Absent when there is none. */
+  failedAttestations?: FailedLifecycleAttestation[];
+  /** Set by `verifyLifecycleChain`: the entries that do not name this record. Reported;
+   *  they reject nothing. Absent when there is none. */
+  otherRecordAttestations?: OtherRecordAttestation[];
   // Convenience fields for rendering, populated from whichever source won.
   withdrawnAt?: string;
   withdrawnReason?: string;
@@ -112,8 +145,11 @@ export interface AttestationVerifyResult {
   nodeId: string;
   /** Recomputed envelope hash equals the stored nodeId. */
   nodeIdMatches: boolean;
-  /** Ed25519ph signature verifies over the recomputed nodeId; null if unsigned. */
+  /** The signature verifies over the recomputed nodeId; null when there is no signature
+   *  envelope. An envelope with an empty member is read, and fails, as a record's does. */
   signatureValid: boolean | null;
+  /** Why the signature fails (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
 }
 
 /**
@@ -129,24 +165,28 @@ export function verifyAttestationNode(
 ): AttestationVerifyResult {
   const recomputed = computeEnvelopeHash(node);
   const nodeIdMatches = recomputed === storedNodeId;
-  let signatureValid: boolean | null = null;
-  if (sigEnvelope?.signature && sigEnvelope?.publicKey) {
-    signatureValid = verifySignature(
-      recomputed,
-      sigEnvelope.signature,
-      sigEnvelope.publicKey,
-      sigEnvelope.algorithm,
-    );
-  }
-  return { nodeId: recomputed, nodeIdMatches, signatureValid };
+  if (!sigEnvelope) return { nodeId: recomputed, nodeIdMatches, signatureValid: null };
+  const { valid, reason } = evaluateSignature(
+    recomputed,
+    sigEnvelope.signature ?? '',
+    sigEnvelope.publicKey ?? '',
+    sigEnvelope.algorithm,
+  );
+  return { nodeId: recomputed, nodeIdMatches, signatureValid: valid, ...(reason ? { signatureFailReason: reason } : {}) };
 }
 
-/** Envelope-timestamp ascending, ties broken by nodeId lexicographic (§8.10.1). */
+/** Whether the node's `metadata.createdAt` is an RFC 3339 date-time. */
+const isDated = (v: LifecycleAttestationView): boolean => dateTimeMillis(v.createdAt) !== null;
+
+/** Earliest `metadata.createdAt` first, ties by nodeId (§8.10.1). The times are compared
+ *  as times, so `…:00.500Z` follows `…:00Z`. A value that is not an RFC 3339 date-time
+ *  stands before every one that is. */
 function compareLifecycleOrder(
   a: LifecycleAttestationView,
   b: LifecycleAttestationView,
 ): number {
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  const [x, y] = [dateTimeMillis(a.createdAt) ?? -Infinity, dateTimeMillis(b.createdAt) ?? -Infinity];
+  if (x !== y) return x < y ? -1 : 1;
   if (a.nodeId === b.nodeId) return 0;
   return a.nodeId < b.nodeId ? -1 : 1;
 }
@@ -157,9 +197,16 @@ function compareLifecycleOrder(
  *
  * The chain holds the publisher-only lifecycle sub-types
  * (`LIFECYCLE_CHAIN_ATTESTATION_TYPES`: withdraws, reinstates, supersedes,
- * revises), ordered by envelope timestamp, ties by nodeId. The status is read
- * from the latest signer-matched node among withdraws, reinstates and
- * supersedes (`LIFECYCLE_STATUS_ATTESTATION_TYPES`):
+ * revises), ordered by `metadata.createdAt`, ties by nodeId. A signer-matched
+ * `reinstates` counts only when its `priorWithdrawalNodeId` is the nodeId of the
+ * latest signer-matched `withdraws` before it in that order; one that names anything
+ * else is listed in `unmatchedReinstatements` and does not move the status. So is a
+ * `reinstates` whose `createdAt` is not an RFC 3339 date-time: it lifts nothing.
+ * A signer-matched `withdraws` whose `createdAt` is not one stands, whatever else is in
+ * the chain: no reinstatement lifts it, one that names it included, and no supersession
+ * replaces it. The status is then withdrawn. Otherwise it is read from the latest
+ * counting node among withdraws, reinstates and supersedes
+ * (`LIFECYCLE_STATUS_ATTESTATION_TYPES`):
  *   - `withdraws` → withdrawn;
  *   - `supersedes` → superseded;
  *   - `reinstates` → superseded when a signer-matched `supersedes` precedes it in
@@ -169,9 +216,6 @@ function compareLifecycleOrder(
  * chain for transparency but do NOT move the status (retention asymmetry,
  * §8.10.3). The latest signer-matched `supersedes` names the successor and the
  * supersession time.
- *
- * For a chain of withdraws and reinstates only, the output is what it was before
- * `superseded` existed.
  */
 export function resolveLifecycleFromChain(
   views: LifecycleAttestationView[],
@@ -181,25 +225,46 @@ export function resolveLifecycleFromChain(
     .slice()
     .sort(compareLifecycleOrder);
 
-  const signerMatched = chain.filter(
-    (v) => v.signerMatchesTarget && LIFECYCLE_STATUS_ATTESTATION_TYPES.includes(v.type),
-  );
+  const signerMatched: LifecycleAttestationView[] = [];
+  // A withdrawal whose date cannot be read stands, whatever else is in the chain.
+  let undatedWithdrawal: LifecycleAttestationView | undefined;
+  const unmatchedReinstatements: string[] = [];
+  let priorWithdrawal: LifecycleAttestationView | undefined;
+  for (const v of chain) {
+    if (!v.signerMatchesTarget || !LIFECYCLE_STATUS_ATTESTATION_TYPES.includes(v.type)) continue;
+    if (v.type === ATTESTATION_WITHDRAWS) {
+      priorWithdrawal = v;
+      if (!isDated(v)) undatedWithdrawal = v;
+    }
+    // An undated node stands before every dated one, so only an undated withdrawal can
+    // precede an undated reinstatement, and `isDated` here refuses both.
+    if (
+      v.type === ATTESTATION_REINSTATES &&
+      !(priorWithdrawal && isDated(priorWithdrawal) && v.priorWithdrawalNodeId === priorWithdrawal.nodeId)
+    ) {
+      unmatchedReinstatements.push(v.nodeId);
+      continue;
+    }
+    signerMatched.push(v);
+  }
   const latest = signerMatched[signerMatched.length - 1];
   const latestSupersede = [...signerMatched]
     .reverse()
     .find((v) => v.type === ATTESTATION_SUPERSEDES);
 
   let status: LifecycleStatus = 'active';
-  if (latest?.type === ATTESTATION_WITHDRAWS) status = 'withdrawn';
+  if (undatedWithdrawal || latest?.type === ATTESTATION_WITHDRAWS) status = 'withdrawn';
   else if (latest?.type === ATTESTATION_SUPERSEDES) status = 'superseded';
   // A reinstatement returns the node to where it stood before the withdrawal:
   // superseded if a counting supersedes precedes it, which it does whenever one
   // exists, since the reinstatement is the latest counting node.
   else if (latest?.type === ATTESTATION_REINSTATES && latestSupersede) status = 'superseded';
 
-  const latestWithdraw = [...signerMatched]
-    .reverse()
-    .find((v) => v.type === ATTESTATION_WITHDRAWS);
+  // The withdrawal that gives the status; the latest one when none does.
+  const latestWithdraw =
+    latest?.type === ATTESTATION_WITHDRAWS
+      ? latest
+      : (undatedWithdrawal ?? [...signerMatched].reverse().find((v) => v.type === ATTESTATION_WITHDRAWS));
   const latestReinstate = [...signerMatched]
     .reverse()
     .find((v) => v.type === ATTESTATION_REINSTATES);
@@ -208,6 +273,7 @@ export function resolveLifecycleFromChain(
     status,
     source: 'attestation-chain',
     chain,
+    ...(unmatchedReinstatements.length > 0 ? { unmatchedReinstatements } : {}),
     ...(latestWithdraw
       ? {
           withdrawnAt: latestWithdraw.effectiveAt ?? latestWithdraw.createdAt,
@@ -293,21 +359,11 @@ function pickString(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }
 
-function sameKey(a: string, b: string): boolean {
-  try {
-    const x = extractRawPublicKey(a);
-    const y = extractRawPublicKey(b);
-    return x.length === y.length && x.every((byte, i) => byte === y[i]);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Whether a lifecycle attestation's signing key is bound to the signer it names.
  *   - A key-derived identifier (`did:key:`) binds by derivation from `publicKey`,
  *     under the rule check #14 applies to a record: it binds when #14 reads
- *     `key_derived_match`.
+ *     `key_derived_match`. For an envelope with no `kid`, no registry is read.
  *   - Any other identifier binds when `publicKey` is the target record's own
  *     signing key, or when a registry fetched from its declared URL lists it
  *     under that identifier: check #14 reads `ok` for the node's `kid`, and
@@ -324,11 +380,12 @@ function isKeyBound(
   const signer = node['signer'] as SignerIdentity | undefined;
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') return false;
   if (isKeyDerivedIdentifier(signer.identifier)) {
-    return checkSignerIdentity(node, kid, binding.registry, publicKey).status === 'key_derived_match';
+    // With no `kid` the derivation alone decides, and no document is read.
+    return checkSignerIdentity(node, kid, kid ? binding.registry : undefined, publicKey).status === 'key_derived_match';
   }
-  if (binding.targetPublicKey && sameKey(publicKey, binding.targetPublicKey)) return true;
+  if (binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey)) return true;
   if (!kid || !binding.registry || binding.registryProvenance !== 'declared-url') return false;
-  if (checkSignerIdentity(node, kid, binding.registry).status !== 'ok') return false;
+  if (checkSignerIdentity(node, kid, binding.registry, publicKey).status !== 'ok') return false;
   return verifyKeyTrust(publicKey, kid, undefined, binding.registry).verified;
 }
 
@@ -345,7 +402,10 @@ function isKeyBound(
  *   - INTEGRITY: the recomputed envelope hash MUST equal the stored `nodeId`.
  *   - SIGNATURE: the Ed25519(ph) signature MUST verify over that hash.
  * A node failing any of these is EXCLUDED (a forged/tampered/misdirected transition
- * cannot move the status). A surviving node is signer-matched only when its
+ * cannot move the status). One that names another record is set aside, in
+ * `otherRecordAttestations`. One that names this record and fails integrity or its
+ * signature, or carries none, is in `failedAttestations`, and any such entry rejects
+ * the record (spec §8.8.1, §9.2 check #10). A surviving node is signer-matched only when its
  * `signer.identifier` equals the target's AND its signing key is bound to that
  * identifier (`keyBound`), by what `binding` supplies:
  *   - a key-derived identifier (`did:key:`) binds by derivation from the node's own
@@ -355,6 +415,11 @@ function isKeyBound(
  *     `binding.registryProvenance` is `declared-url` and it lists the node's
  *     `(kid, publicKey)` under that identifier, read by the rules of checks #5 and
  *     #14. A registry carried in a bundle, or with no stated provenance, never binds.
+ * When the target's package is not at hand its signer is not known, and the caller
+ * passes `null` for `targetSignerIdentifier` (spec §8.10.1). A surviving node is then
+ * signer-matched when `binding.targetPublicKey` signed it, whatever signer it names,
+ * and no other is. The caller passes that key only when the record's own signature
+ * over `contentNodeId` verifies under it.
  * Each view records `namesTarget` (the identifiers are equal) beside `keyBound`, so a
  * reader can tell a third party's node from one that names the publisher under a key
  * not bound to it.
@@ -369,28 +434,37 @@ function isKeyBound(
 export function verifyLifecycleChain(
   carried: CarriedLifecycleNode[],
   contentNodeId: string,
-  targetSignerIdentifier: string,
+  targetSignerIdentifier: string | null,
   binding: LifecycleKeyBinding = {},
 ): LifecycleResolution {
   const views: LifecycleAttestationView[] = [];
+  const failedAttestations: FailedLifecycleAttestation[] = [];
+  const otherRecordAttestations: OtherRecordAttestation[] = [];
   for (const entry of carried) {
+    const type = pickString(entry.node['type']) ?? '';
     // Reachability: the attestation must reference THIS content node.
-    if (pickString(entry.node['targetNodeId']) !== contentNodeId) continue;
+    const targetNodeId = pickString(entry.node['targetNodeId']);
+    if (targetNodeId !== contentNodeId) {
+      otherRecordAttestations.push({ nodeId: entry.nodeId, type, ...(targetNodeId ? { targetNodeId } : {}) });
+      continue;
+    }
 
     const verdict = verifyAttestationNode(entry.node, entry.nodeId, entry.signature ?? null);
     // Independent crypto gate: integrity + a valid signature, or it cannot count.
-    if (!verdict.nodeIdMatches || verdict.signatureValid !== true) continue;
+    if (!verdict.nodeIdMatches || verdict.signatureValid !== true) {
+      const { nodeId: _recomputed, ...reading } = verdict;
+      failedAttestations.push({ nodeId: entry.nodeId, type, ...reading });
+      continue;
+    }
 
     const signer = entry.node['signer'] as SignerIdentity | undefined;
     const metadata = entry.node['metadata'] as Record<string, unknown> | undefined;
-    const keyBound = isKeyBound(
-      entry.node,
-      entry.signature?.publicKey ?? '',
-      pickString(entry.signature?.kid),
-      binding,
-    );
-    const namesTarget = !!signer && signer.identifier === targetSignerIdentifier;
-    const type = pickString(entry.node['type']) ?? '';
+    const publicKey = entry.signature?.publicKey ?? '';
+    // With no signer known, the record's own key decides (§8.10.1).
+    const byRecordKey =
+      targetSignerIdentifier === null && !!binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey);
+    const keyBound = byRecordKey || isKeyBound(entry.node, publicKey, pickString(entry.signature?.kid), binding);
+    const namesTarget = byRecordKey || (!!signer && signer.identifier === targetSignerIdentifier);
     const missingFields = missingRequiredFields(entry.node, type);
     views.push({
       nodeId: entry.nodeId,
@@ -411,7 +485,11 @@ export function verifyLifecycleChain(
       missingFields,
     });
   }
-  return resolveLifecycleFromChain(views);
+  return {
+    ...resolveLifecycleFromChain(views),
+    ...(failedAttestations.length > 0 ? { failedAttestations } : {}),
+    ...(otherRecordAttestations.length > 0 ? { otherRecordAttestations } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -500,6 +578,8 @@ export interface AttestationCheck {
   rule: AttestationAuthorizationRule | null;
   nodeIdMatches: boolean;
   signatureValid: boolean | null;
+  /** Why the signature fails (specification §8.3.1). Present only when `signatureValid` is false. */
+  signatureFailReason?: SignatureFailReason;
   /** The signing key is bound to the signer the node names (see `status`). */
   keyBound: boolean;
   status: AttestationAuthorizationStatus;
@@ -561,6 +641,7 @@ export function checkAttestationNode(
     rule,
     nodeIdMatches: verdict.nodeIdMatches,
     signatureValid: verdict.signatureValid,
+    ...(verdict.signatureFailReason ? { signatureFailReason: verdict.signatureFailReason } : {}),
     keyBound,
     status,
     missingFields,

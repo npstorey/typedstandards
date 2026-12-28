@@ -200,6 +200,8 @@ function withRefs(refs: { ok: boolean; reason?: string }[], over: Partial<Verify
     rekorVerified: true,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorCheck: { status: 'matched' },
+    rekorTime: { status: 'absent' },
     hasRekor: true,
     hasTimestamp: false,
     rfc3161: null,

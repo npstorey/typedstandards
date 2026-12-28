@@ -3,6 +3,18 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.1.7 — 2026-12-28
+
+**A patch**: no export changes, and `build` writes what it wrote. `verify` can now fail a served record on
+check #15.
+
+- **`verify` reads check #15**: a served record whose `metadata.captureMethod` is not in the vocabulary of its
+  Producer Profile fails, with the line `#15 captureMethodVocab captureMethod_unknown`. A profile that does not
+  resolve, or a record with no capture method, does not fail.
+- It moves to `@typedstandards/verify-core` `^0.18.0` and `@typedstandards/produce-core` `^0.11.0`.
+  verify-core's CHANGELOG states what checks #2, #4, #5, #10 and #14 read differently; `verify` reads
+  neither #7 nor #8.
+
 ## 0.1.6 — 2026-12-27
 
 **A patch**: documentation, two error messages, and checks that could not fire. No export, output or exit

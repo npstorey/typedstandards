@@ -39,21 +39,23 @@ test('resolveTimestamp: tier follows the cryptographic verdict, not presence', (
 
 test('resolveRekor: deep offline inclusion is distinct from parity / outage / absence', () => {
   // deep: an offline-recomputed inclusion proof against a signed checkpoint.
-  const deep = resolveRekor(true, true, null);
+  const deep = resolveRekor({ status: 'included' });
   assert.equal(deep.tier, 'verified');
   assert.match(detailOf(deep), /Merkle inclusion verified offline/);
 
   // parity fallback: no carried proof, but an online hash match.
-  const parity = resolveRekor(true, false, true);
+  const parity = resolveRekor({ status: 'matched' });
   assert.equal(parity.tier, 'verified');
   assert.match(detailOf(parity), /entry-hash parity/);
 
   // present but neither deep nor parity-confirmed ⇒ Attention (likely outage), not green.
-  assert.equal(resolveRekor(true, false, false).tier, 'attention');
-  assert.equal(resolveRekor(true, false, null).tier, 'attention');
+  assert.equal(resolveRekor({ status: 'unconfirmed', reason: 'log_unavailable' }).tier, 'attention');
+
+  // a proof that does not hold for this package ⇒ Alarm.
+  assert.equal(resolveRekor({ status: 'failed', reason: 'root_mismatch' }).tier, 'alarm');
 
   // no entry at all ⇒ calm.
-  assert.equal(resolveRekor(false, false, null).tier, 'normal');
+  assert.equal(resolveRekor({ status: 'absent' }).tier, 'normal');
 });
 
 test('resolveEnvelopeIntegrity: tri-state — content-unavailable is NOT tampering (#21)', () => {

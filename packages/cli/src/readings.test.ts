@@ -1,25 +1,25 @@
 // The alarm table of G0 D3 (typedstandards#109): verify fails on the statuses
 // typedstandards.org's verifier reads as alarm, and the copied tables
-// still equal the site's, tier by tier, but for the differences
-// named in DIFFERS.
+// still equal the site's, tier by tier.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { RFC3161_FAIL_REASONS, type Rfc3161VerifyResult, type RekorInclusionResult, type VerifyResult } from '@typedstandards/verify-core';
+import {
+  REKOR_REASON_STATUS,
+  RFC3161_FAIL_REASONS,
+  type RekorCheck,
+  type RekorCheckReason,
+  type Rfc3161VerifyResult,
+  type VerifyResult,
+} from '@typedstandards/verify-core';
 import { REKOR_INCLUDED_TIER, SITE_TABLES, TIMESTAMP_REASON_TIERS, readingsOf, type Tier } from './readings.ts';
 
 // Read at run time by path, so the site's source stays out of this package's
 // type-check program.
 const SITE = fileURLToPath(new URL('../../../apps/web/src/lib/trust-signal.ts', import.meta.url));
 
-/** Where the command's tier is not the site's: [the command's, the site's]. Both are pinned. */
-const DIFFERS: Record<string, Record<string, [Tier, Tier]>> = {
-  // Spec §9.2 check #15: a value outside the profile's vocabulary rejects the node.
-  CAPTURE_METHOD_VOCAB_SIGNALS: { captureMethod_unknown: ['alarm', 'attention'] },
-};
-
-test('the copied tiers equal typedstandards.org\'s but for the named differences, table by table (apps/web/src/lib/trust-signal.ts)', async () => {
+test('the copied tiers equal typedstandards.org\'s, table by table (apps/web/src/lib/trust-signal.ts)', async () => {
   const site = (await import(SITE)) as Record<string, { tier: Tier } | Record<string, { tier: Tier }>>;
   let compared = 0;
   for (const [name, ours] of Object.entries(SITE_TABLES)) {
@@ -32,11 +32,6 @@ test('the copied tiers equal typedstandards.org\'s but for the named differences
       continue;
     }
     const siteTiers = Object.fromEntries(Object.entries(theirs as Record<string, { tier: Tier }>).map(([k, v]) => [k, v.tier]));
-    for (const [status, [here, there]] of Object.entries(DIFFERS[name] ?? {})) {
-      assert.equal((ours as Record<string, Tier>)[status], here, `${name}.${status}: the CLI's tier`);
-      assert.equal(siteTiers[status], there, `${name}.${status}: the site's tier moved; drop it from DIFFERS if the two now agree`);
-      siteTiers[status] = here;
-    }
     assert.deepEqual(ours, siteTiers, `${name}: the CLI's tiers differ from the site's`);
     compared += Object.keys(ours).length;
   }
@@ -55,6 +50,8 @@ function clean(): VerifyResult {
     rekorVerified: null,
     rekorDetails: null,
     rekorInclusion: null,
+    rekorTime: { status: 'absent' },
+    rekorCheck: { status: 'absent' },
     hasRekor: false,
     hasTimestamp: false,
     rfc3161: null,
@@ -168,16 +165,18 @@ test('check #7: a token that verifies reads verified; one that does not reads as
   assert.deepEqual(reading(clean(), '#7'), []);
 });
 
-test('check #8: an inclusion proof that verifies offline reads REKOR_INCLUDED_TIER; one that does not reads attention, never alarm', () => {
-  const inclusion = (r: Partial<RekorInclusionResult>): VerifyResult => ({ ...clean(), rekorInclusion: r as RekorInclusionResult });
+test('check #8: a proof that verifies offline reads REKOR_INCLUDED_TIER; one that does not hold reads alarm, one not confirmed attention', () => {
+  const log = (rekorCheck: RekorCheck): VerifyResult => ({ ...clean(), rekorCheck });
   assert.ok(REKOR_INCLUDED_TIER === 'verified' || REKOR_INCLUDED_TIER === 'normal', `REKOR_INCLUDED_TIER is ${REKOR_INCLUDED_TIER}`);
-  assert.deepEqual(reading(inclusion({ inclusionVerified: true, checkpointVerified: true }), '#8'), [
+  assert.deepEqual(reading(log({ status: 'included' }), '#8'), [
     { check: '#8', field: 'rekorInclusion', status: 'included', tier: REKOR_INCLUDED_TIER },
   ]);
-  for (const reason of ['root_mismatch', 'checkpoint_signature_invalid', 'checkpoint_unknown_anchor'] as const) {
-    const verifiedFold = reason !== 'root_mismatch';
-    assert.deepEqual(reading(inclusion({ inclusionVerified: verifiedFold, checkpointVerified: false, reason }), '#8'), [
-      { check: '#8', field: 'rekorInclusion', status: reason, tier: 'attention' },
+  assert.deepEqual(reading(log({ status: 'matched' }), '#8'), [
+    { check: '#8', field: 'rekorVerified', status: 'matched', tier: 'verified' },
+  ]);
+  for (const [reason, status] of Object.entries(REKOR_REASON_STATUS) as Array<[RekorCheckReason, 'failed' | 'unconfirmed']>) {
+    assert.deepEqual(reading(log({ status, reason }), '#8'), [
+      { check: '#8', field: 'rekorInclusion', status: reason, tier: status === 'failed' ? 'alarm' : 'attention' },
     ]);
   }
   // A log entry with no inclusion proof: the host names an entry, nothing offline confirms it.

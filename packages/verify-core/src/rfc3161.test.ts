@@ -483,3 +483,26 @@ test('check #7: a pinned root is matched by the value of its key, so another key
   assert.equal(r.reason, 'untrusted_root');
   assert.equal(r.tsa, undefined, 'no pinned authority is named');
 });
+
+// Check 7 reads a TimeStampToken alone as it reads the TimeStampResp around it
+// (spec §9.2 check #7). A response's second child is the token.
+
+const bareToken = (b64: string): string => {
+  const resp = new Uint8Array(Buffer.from(b64, 'base64'));
+  const token = children(resp, readNode(resp, 0))[1];
+  return Buffer.from(resp.slice(token.start, token.end)).toString('base64');
+};
+
+test('verifyRfc3161Timestamp: a bare token gives the verdict its response gives', async () => {
+  for (const f of [fx, highS]) {
+    const whole = await verifyRfc3161Timestamp(f.tokenB64, f.expectedHashHex);
+    assert.equal(whole.verified, true);
+    assert.deepEqual(await verifyRfc3161Timestamp(bareToken(f.tokenB64), f.expectedHashHex), whole);
+  }
+});
+
+test('verifyRfc3161Timestamp: a bare token over another hash, and one cut short, do not verify', async () => {
+  assert.equal((await verifyRfc3161Timestamp(bareToken(fx.tokenB64), 'a'.repeat(64))).reason, 'imprint_mismatch');
+  const cut = Buffer.from(Buffer.from(bareToken(fx.tokenB64), 'base64').subarray(0, 40)).toString('base64');
+  assert.equal((await verifyRfc3161Timestamp(cut, fx.expectedHashHex)).reason, 'parse_error');
+});

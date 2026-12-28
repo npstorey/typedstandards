@@ -222,11 +222,17 @@ it only through a registry fetched from its declared URL. A `supersedes` or a
 bind the signing key to it: by derivation for a `did:key`, and otherwise through the
 record's own signing key or a registry fetched from its declared URL.
 
-**The pointer is not compared.** A `reinstates` must carry `priorWithdrawalNodeId`, but
-no command here compares it with the withdrawals a record carries. A record's status
-comes from its latest lifecycle attestation, by `createdAt`, that its own signer made. So a
-`reinstates` whose pointer names some other node still returns the record to `active`. One
-whose `targetNodeId` names another record changes nothing for this one.
+**What a `reinstates` lifts.** It returns the record to `active` only when its
+`priorWithdrawalNodeId` is the `nodeId` of the latest withdrawal before it that the
+record's own signer made. "Before" is by `createdAt`, as a time, then by `nodeId`. `attest`
+does not have the withdrawals, so it cannot check the pointer. `view` and `verify` do: one that
+names another node reads `reinstatement_unmatched`, and the status does not move. One whose
+`targetNodeId` names another record changes nothing for this one.
+
+**A `createdAt` that cannot be read**, because it is absent or is not an RFC 3339 date-time.
+A withdrawal by the record's own signer with such a date stands: no `reinstates` lifts it, one
+that names it included, and no `supersedes` replaces it. A `reinstates` with such a date lifts
+nothing and reads `reinstatement_unmatched`.
 
 ### `view`
 
@@ -278,10 +284,14 @@ file and one reference are left over, they are paired, so a changed file reads a
 mismatch.
 
 **What a host serves.** A host serves produce-core's `buildCommitmentView` with keys
-`view` does not emit. `verify` reads three of them: the RFC 3161 token
-(`rfc3161Timestamp`, check #7) and the transparency-log inclusion proof with its entry
+`view` does not emit. `verify` reads six of them: the RFC 3161 token
+(`rfc3161Timestamp`, check #7); the transparency-log inclusion proof with its entry
 body (`rekorInclusionProof`, `rekorEntryBody`, check #8), which verify-core checks
-offline; check #8 also checks that the entry body records this record's hash. It does
+offline, with whether the entry records this record's hash; and the log's time, its
+signature over that time and the entry's position in the whole log
+(`rekorIntegratedTime`, `rekorSignedEntryTimestamp`, `rekorLogIndex`). The log's time is
+used only when all three are given, the entry is confirmed and the signature verifies.
+Otherwise stderr says that it is not used, and nothing is refused for it. `verify` does
 not pass the log entry id (`rekorEntryId`) to verify-core, since verify-core would
 fetch that entry from the log and `verify` makes no network request. It prints
 `not checked offline: the log's copy of entry <id>` instead, and in `--json`,
@@ -304,17 +314,20 @@ lists the key as active, every reading and the exit code are what they are witho
 `verify` says on stderr what the registry lists and what that does. It exits 1 when the
 registry:
 
-- lists the signing key as `revoked` (check #5);
-- lists the signing key as `deprecated`, and the record's own `metadata.createdAt` is after
-  `deprecatedAt` (check #5). When the record says it was created earlier, or either time is
-  missing, the record is not refused: nothing shows that it was signed after that;
+- does not list the signing key (check #5). This does not refuse a signer whose identifier
+  is derived from the key (`did:key`), nor a pre-v0.1 record whose signature names no key id;
+- lists the signing key as `revoked`, or with a status the specification does not define
+  (check #5);
+- lists the signing key as `deprecated`, and no proved time is earlier than `deprecatedAt`
+  (check #5). A proved time is a verified timestamp's or the log's; the record's own
+  `metadata.createdAt` is not one;
 - records an identity for the signing key other than the record's `signer.identifier`
-  (check #14). When no entry has the signing key, the entries for its key id are compared,
-  except for a `did:key` signer, whose identifier comes from the key itself.
+  (check #14).
 
-A status other than `active`, `deprecated` and `revoked`, an entry for the key id with
-another public key (its status), and a `trustRegistry` that is not a list of keys are not
-used. `verify` does not fetch the registry that `trustRegistryUrl` names.
+An entry lists the signing key when both its `kid` and its `publicKey` are the signature's; when
+the signature names no key id, the `publicKey` alone. Of several such entries the most
+restrictive decides. A `trustRegistry` that is not a list of keys is not used. `verify` does
+not fetch the registry that `trustRegistryUrl` names.
 
 **One attestation on its own.** `--input` also takes one attestation, `{node, nodeId,
 signature}`, as `withdraw` and `attest` print it. `verify` checks that the node is
@@ -343,25 +356,26 @@ are on stderr. `--json` adds `checks`, verify-core's `checkAttestationNode` resu
 `--package` and `--blob` do not apply to an attestation and exit 2.
 
 **The exit rule.** `verify` exits 1 when any check reads **alarm**, and 0 otherwise. The
-tiers are copied from typedstandards.org's verifier
-(`apps/web/src/lib/trust-signal.ts` at `0bb0527`), table by table, with one difference: a
-capture method outside its profile's vocabulary (check #15) reads alarm here and
-attention on the site. A test in this package compares the
-copy with the site's file and names that difference:
+alarms are the results that reject a record in the specification (§9.1.1). The tiers are
+typedstandards.org's verifier's (`apps/web/src/lib/trust-signal.ts`), table by table, and
+a test in this package compares the two:
 
 | Check | Alarm on | Site table (trust-signal.ts) |
 |---|---|---|
-| #1 envelope integrity | `altered` | `ENVELOPE_INTEGRITY_ALTERED`, :141 |
-| #2 signature | invalid | `SIGNATURE_SIGNALS`, :185 |
-| #4 content hash | `content_hash_mismatch` | `CONTENT_HASH_SIGNALS`, :228 |
-| #5 key trust | `revoked`, `deprecated_invalid` | `KEY_TRUST_SIGNALS`, :283 |
-| #6 key id | `signingKeyId_mismatch` | `SIGNING_KEY_ID_SIGNALS`, :402 |
-| #7 timestamp | a token that does not verify for this package (a reason the site classes `fails`) | `TIMESTAMP_SIGNALS`, :436; `TIMESTAMP_FAILURE_CLASS`, :507 |
-| #8 transparency log | none: an inclusion proof that does not verify, or a log entry with no proof, reads attention | `REKOR_SIGNALS`, :570 |
-| #9 referenced files | `invalid_ref`, `size_mismatch`, `hash_mismatch` | `BLOB_REF_REASON_SIGNALS`, :678 |
-| #10 carried lifecycle nodes | altered, or a signature that does not verify | `LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS`, :763; `LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS`, :750 |
-| #14 signer identity | `signer_identity_mismatch`, `key_derived_mismatch` | `SIGNER_IDENTITY_SIGNALS`, :855 |
-| #15 capture method | `captureMethod_unknown`: a value that is not in the vocabulary of the record's Producer Profile. A profile that cannot be resolved, or a record with no capture method, does not fail | `CAPTURE_METHOD_VOCAB_SIGNALS`, :912, which reads attention |
+| #1 envelope integrity | `altered` | `ENVELOPE_INTEGRITY_ALTERED` |
+| #2 signature | a signature that does not verify, or a `signature`, `publicKey` or `algorithm` not in the form the specification gives. The status is the reason | `SIGNATURE_SIGNALS` |
+| #4 content hash | `content_hash_mismatch` | `CONTENT_HASH_SIGNALS` |
+| #5 key trust | `revoked`, `deprecated_invalid`, `unknown_status`, `unknown_key` | `KEY_TRUST_SIGNALS` |
+| #6 key id | `signingKeyId_mismatch` | `SIGNING_KEY_ID_SIGNALS` |
+| #7 timestamp | a token that does not verify for this package (a reason the site classes `fails`) | `TIMESTAMP_SIGNALS`, `TIMESTAMP_FAILURE_CLASS` |
+| #8 transparency log | `failed`: a proof supplied in full that does not hold for this record. An incomplete proof, or a log entry with no proof, reads attention. The status is the reason | `REKOR_SIGNALS` |
+| #9 referenced files | `invalid_ref`, `size_mismatch`, `hash_mismatch` | `BLOB_REF_REASON_SIGNALS` |
+| #10 carried lifecycle nodes | one that names this record and is altered, or has a signature that does not verify | `LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS`, `LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS` |
+| #14 signer identity | `signer_identity_mismatch`, `key_derived_mismatch` | `SIGNER_IDENTITY_SIGNALS` |
+| #15 capture method | `captureMethod_unknown`: a value that is not in the vocabulary of the record's Producer Profile. A profile that cannot be resolved, or a record with no capture method, does not fail | `CAPTURE_METHOD_VOCAB_SIGNALS` |
+
+A file that is not UTF-8 or not JSON, that repeats a member name in an object, that holds a
+surrogate code point without its pair, or that has no signature is refused with exit 2.
 
 **Attention** readings print on stderr and do not fail. Examples: a signer whose key
 no registry vouches for (`registry_unavailable`; `verify` runs offline), a

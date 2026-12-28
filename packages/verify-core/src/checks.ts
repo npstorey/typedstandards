@@ -27,7 +27,7 @@ import {
   type BlobFetchOptions,
 } from './blob-ref.ts';
 import type { CaptureMethod, FetchLike, SignerIdentity } from './types.ts';
-import type { TrustRegistry } from './trust-registry.ts';
+import { decidingEntries, type TrustRegistry } from './trust-registry.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { compareKeyDerivedIdentifier } from './self-certifying.ts';
 
@@ -124,8 +124,8 @@ export interface ContentHashCheck {
   matched?: string;
   /** The multihash digest set the verifier reports for the package. For pre-v0.1
    *  packages this is the legacy external single-SHA-256 relabeled as
-   *  `{ sha256: <hex> }` per §8.2. */
-  contentHash?: Record<string, string>;
+   *  `{ sha256: <hex> }` per §8.2. A member's value is as the package states it. */
+  contentHash?: Record<string, unknown>;
 }
 
 /** Multihash algorithms this verifier can recompute today (spec §8.2 lists
@@ -558,7 +558,7 @@ export interface SignerIdentityCheck {
  * `bindingTier` and whatever the registry's source:
  *   - the identifier derived from `publicKey` differs → `key_derived_mismatch`,
  *     fatal, carrying `claimed` and `derived`;
- *   - it matches, and a registry entry for the `kid` records a different
+ *   - it matches, and the entry check #5 found for the key records a different
  *     identifier → `signer_identity_mismatch`, fatal (a contradiction only
  *     lowers, so any registry may report it);
  *   - it matches otherwise → `key_derived_match`.
@@ -571,16 +571,19 @@ export function checkSignerIdentity(
   pkg: Record<string, unknown>,
   kid: string | undefined,
   registry: TrustRegistry | undefined,
-  /** The signature envelope's base64 SPKI `publicKey`. Read only when the
-   *  signer's identifier is key-derived. */
+  /** The signature envelope's base64 SPKI `publicKey`. Without it no entry is found. */
   publicKey?: string,
 ): SignerIdentityCheck {
   const signer = pkg['signer'] as SignerIdentity | undefined;
   if (!signer || typeof signer !== 'object' || typeof signer.identifier !== 'string') {
     return { status: 'no_signer' };
   }
-  const entry = kid && registry ? registry.keys.find((k) => k.kid === kid) : undefined;
-  const registered = entry?.signerIdentity?.identifier;
+  // The entry check #5 found. Entries equally restrictive that record several identities
+  // record no one identity for the key, so any that is not the claimed one is reported.
+  const identities = (registry && publicKey ? decidingEntries(registry, publicKey, kid || undefined) : [])
+    .map((entry) => entry.signerIdentity?.identifier)
+    .filter((identifier) => !!identifier);
+  const registered = identities.find((identifier) => identifier !== signer.identifier) ?? identities[0];
 
   if (isKeyDerivedIdentifier(signer.identifier)) {
     const comparison = compareKeyDerivedIdentifier(signer, publicKey);
