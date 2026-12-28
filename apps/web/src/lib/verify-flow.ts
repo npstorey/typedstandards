@@ -199,14 +199,31 @@ export type InputMode = 'hash' | 'url' | 'bundle';
 
 export class VerifyFlowError extends Error {}
 
+/** A record's file refused before check #1 for what its text is. It stops the
+ *  verification: it is not content that could not be fetched (check #1
+ *  `unavailable`), and no other commitment address is tried past it. */
+export class RefusedRecordTextError extends VerifyFlowError {}
+
+/** A record's file whose bytes are not UTF-8 text (specification §8.2). `source` is
+ *  how the message names what was read. */
+export class NotUtf8Error extends RefusedRecordTextError {
+  readonly source: string;
+
+  constructor(source: string) {
+    super(
+      `${source} is not UTF-8 text. A verifier refuses a record whose file is not UTF-8, before computing any hash (specification §8.2), so it was not verified.`,
+    );
+    this.name = 'NotUtf8Error';
+    this.source = source;
+  }
+}
+
 /** A record's JSON text that repeats a member name within an object, so it is not
  *  I-JSON (RFC 7493). A verifier refuses it before any hash is computed
  *  (specification §8.2, §9.2 check #1; typedstandards#145), because the envelope
  *  hash is computed over the parsed object and `JSON.parse` keeps only the last
- *  occurrence. It stops the verification: it is not content that could not be
- *  fetched (check #1 `unavailable`), and no other commitment address is tried past
- *  it. `source` is how the message names what was read. */
-export class NotIJsonError extends VerifyFlowError {
+ *  occurrence. `source` is how the message names what was read. */
+export class NotIJsonError extends RefusedRecordTextError {
   readonly source: string;
   readonly memberName: string;
   readonly pointer: string;
@@ -232,6 +249,26 @@ function parseRecordText(text: string, source: string): unknown {
     if (err instanceof RepeatedMemberNameError) throw new NotIJsonError(source, err);
     throw err;
   }
+}
+
+/** The text of a record's file, read as UTF-8 from its bytes: one byte order mark at
+ *  the very start is skipped, and bytes that are not UTF-8 are a `NotUtf8Error`
+ *  naming `source`. */
+function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new NotUtf8Error(source);
+  }
+}
+
+/** The text of an uploaded bundle, for `resolveInput`. A second byte order mark is
+ *  not JSON; it is refused here because the page trims the text it is given, and
+ *  `trim` removes one. */
+export async function readUploadedBundle(file: Pick<Blob, 'arrayBuffer'>): Promise<string> {
+  const text = decodeRecordBytes(await file.arrayBuffer(), 'That file');
+  if (text.startsWith('\ufeff')) throw new VerifyFlowError('That file is not valid JSON.');
+  return text;
 }
 
 // --- Input detection ------------------------------------------------------
@@ -294,8 +331,8 @@ export interface ResolvedInput {
 }
 
 /** GET a JSON document. `strict` names what a commitment or package read is, and
- *  parses its text with `parseRecordText`; the trust-registry reads pass none and
- *  keep `Response.json()`. */
+ *  reads its bytes with `decodeRecordBytes` and `parseRecordText`; the trust-registry
+ *  reads pass none and keep `Response.json()`. */
 async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' | 'package'): Promise<unknown> {
   let res: Awaited<ReturnType<typeof fetch>>;
   try {
@@ -326,7 +363,10 @@ async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' 
   // body decides (#140).
   if (!ct.includes('json') && !/^text\/plain\s*(;|$)/i.test(ct)) throw notJson();
   try {
-    if (strict) return parseRecordText(await res.text(), `The ${strict} at ${shortUrl(url)}`);
+    if (strict) {
+      const source = `The ${strict} at ${shortUrl(url)}`;
+      return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
+    }
     return await res.json();
   } catch (err) {
     if (err instanceof SyntaxError) throw notJson();
@@ -763,9 +803,9 @@ export async function resolveCommitment(
       // A caller-cancelled verification is not a failed candidate — trying the
       // next one would issue a request the user already asked us to stop making.
       if (signal?.aborted) throw err;
-      // Nor is a commitment refused as not I-JSON: it answered, and what it said is
-      // refused; another address must not stand in for it (#145).
-      if (err instanceof NotIJsonError) throw err;
+      // Nor is a commitment refused as not UTF-8 or not I-JSON: it answered, and what
+      // it said is refused; another address must not stand in for it (#145).
+      if (err instanceof RefusedRecordTextError) throw err;
       lastError = err;
     }
   }
@@ -815,10 +855,9 @@ export async function resolveInput(
   //                                                     commitment is still checkable
   //                                                     and an availability gap is not
   //                                                     tampering.
-  //   - a location fetches, but its text repeats a   → refused as not I-JSON (#145):
-  //     member name                                    the verification stops on a
-  //                                                     NotIJsonError, which is not
-  //                                                     unavailable content.
+  //   - a location fetches, but its file is not      → refused (#145): the verification
+  //     UTF-8 or its text repeats a member name        stops on a RefusedRecordTextError,
+  //                                                     which is not unavailable content.
   // verify-core's `envelopeIntegrity` distinguishes private vs. unfetchable from the
   // commitment shape (see buildVerifyInput); here we only fork the live step label.
   let pkg: Record<string, unknown> | null;
@@ -835,9 +874,9 @@ export async function resolveInput(
       pkgStep = { label: 'Fetched package blob', state: 'done' };
     } catch (err) {
       if (signal?.aborted) throw err; // a real cancellation still aborts.
-      // A package refused as not I-JSON was fetched: it is not unavailable content,
-      // and the verification stops on it (#145).
-      if (err instanceof NotIJsonError) throw err;
+      // A package refused as not UTF-8 or not I-JSON was fetched: it is not unavailable
+      // content, and the verification stops on it (#145).
+      if (err instanceof RefusedRecordTextError) throw err;
       pkg = null;
       pkgSource = { kind: 'fetched', url: commitment.packageUrl };
       pkgStep = { label: 'Content could not be fetched', state: 'skipped' };

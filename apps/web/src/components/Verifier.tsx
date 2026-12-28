@@ -5,6 +5,7 @@ import {
   detectInputMode,
   describeMode,
   identifierResolutionKind,
+  readUploadedBundle,
   resolveInput,
   buildVerifyInput,
   verifyResolved,
@@ -72,11 +73,9 @@ export function Verifier({
   const [copied, setCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
-  // `resolveHost` is passed in rather than read from state so a picker click can set
-  // the host and kick off the run in the same tick without racing the state update.
-  const run = useCallback(async (input: string, resolveHost: string) => {
-    const s = input.trim();
-    if (!s) return;
+  /** Start over: stop a run in flight, clear what the last one showed, and give the
+   *  next one its controller. */
+  const begin = useCallback((): AbortController => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
@@ -95,6 +94,15 @@ export function Verifier({
     setRecheck({ phase: "idle" });
     setSharePath(null);
     setCopied(false);
+    return ac;
+  }, []);
+
+  // `resolveHost` is passed in rather than read from state so a picker click can set
+  // the host and kick off the run in the same tick without racing the state update.
+  const run = useCallback(async (input: string, resolveHost: string) => {
+    const s = input.trim();
+    if (!s) return;
+    const ac = begin();
 
     const mode = detectInputMode(s);
     try {
@@ -151,7 +159,7 @@ export function Verifier({
       );
       setPhase("error");
     }
-  }, []);
+  }, [begin]);
 
   useEffect(() => {
     if (!autoStart || !initialInput.trim()) return;
@@ -164,7 +172,16 @@ export function Verifier({
   }, []);
 
   const onFile = async (file: File) => {
-    const text = await file.text();
+    let text: string;
+    try {
+      text = await readUploadedBundle(file);
+    } catch (e) {
+      begin();
+      setRaw("");
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+      return;
+    }
     setRaw(text);
     void run(text, host);
   };
