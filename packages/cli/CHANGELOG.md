@@ -19,8 +19,9 @@ status that fails; the section numbers here are the specification's.
   - **Check #8:** a carried log proof, supplied in full, that does not hold for the record.
   - **Check #10 (§8.8.1):** a carried attestation that names the record, with a signature envelope that is
     empty.
-- **Records that exited 1 and now exit 0:** a timestamp carried as a token alone (check #7), and a
-  `contentHash` that is an empty object (check #4), which is reported.
+- **Records that exited 1 and now exit 0:** a timestamp carried as a token alone (check #7), and two forms of
+  `contentHash` (§8.2, check #4): an empty object, which is reported, and an object whose `sha256` is the
+  content's and which has another member whose value is not a string.
 - **`verify` reads the log's time from a view**: `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and
   `rekorLogIndex`. A log time that is not proved refuses nothing, and stderr says it is not used and why.
 - **`rekorInclusionProof` may be a JSON object**; one exited 2 before, and only JSON text was read.
@@ -33,7 +34,8 @@ status that fails; the section numbers here are the specification's.
 - **`checks` in `--json` has three new fields** from verify-core: `rekorCheck`, `rekorTime`, and
   `signatureFailReason` when the signature fails.
 - **One attestation alone with an empty `signature` or `publicKey` exits 1**; it exited 2.
-- **A package that holds a surrogate code point without its pair exits 2** with that reason; it exited 4.
+- **A package or a carried attestation that holds a surrogate code point without its pair exits 2** with that
+  reason. On the RFC 8785 chain it exited 4; on the pre-v0.1 chain it exited 0 or 1.
 - `@typedstandards/verify-core` moves to `^0.18.0` and `@typedstandards/produce-core` to `^0.11.0`.
 
 ## 0.5.0 — 2026-12-27

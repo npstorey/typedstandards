@@ -17,8 +17,10 @@ statuses named here as failing are the ones `@typedstandards/cli` 0.6.0 and type
   `Ed25519`, spelled so; an absent label is read as `Ed25519ph`, any other value is `unsupported_algorithm`,
   and no other algorithm is tried. The new `signatureFailReason` says why a signature fails, on
   `VerifyResult`, `AttestationVerifyResult` and `AttestationCheck`.
-- **A package that holds a surrogate code point without its pair has no hash (§8.2).** `computeEnvelopeHash`
-  and `jcs` throw `UnpairedSurrogateError`, which gives the place as a JSON Pointer.
+- **A package or an attestation that holds a surrogate code point without its pair has no hash (§8.2)**, on
+  either chain. `computeEnvelopeHash` and `jcs` throw `UnpairedSurrogateError`, which gives the place as a JSON
+  Pointer, and so do the functions that compute that hash: `recomputePackageHash`, `verifyRecord`,
+  `verifyLifecycleChain`, `verifyAttestationNode` and `checkAttestationNode`.
 - **Check #4 (§8.2): any JSON object in `contentHash` puts the package on the RFC 8785 chain**, an empty one
   included. With no `sha256` member it reads `contentHash_no_supported_algorithm`; a `sha256` that is not a
   string is `content_hash_mismatch`. `isMultihashContentHash` and `ContentHashCheck.contentHash` type the
