@@ -118,7 +118,8 @@ export interface LifecycleResolution {
    *  ties by nodeId). Empty for the legacy-columns / none sources. */
   chain: LifecycleAttestationView[];
   /** The `nodeId` of each signer-matched `reinstates` that does not name the latest
-   *  signer-matched `withdraws` before it (spec §8.10.1, `reinstatement_unmatched`): it
+   *  signer-matched `withdraws` before it, or whose own `createdAt` or that withdrawal's
+   *  is not an RFC 3339 date-time (spec §8.10.1, `reinstatement_unmatched`): it
    *  stays in the chain and does not move the status. Absent when there is none. */
   unmatchedReinstatements?: string[];
   /** Set by `verifyLifecycleChain`: the entries that name this record and do not hold.
@@ -173,6 +174,9 @@ export function verifyAttestationNode(
   return { nodeId: recomputed, nodeIdMatches, signatureValid: valid, ...(reason ? { signatureFailReason: reason } : {}) };
 }
 
+/** Whether the node's `metadata.createdAt` is an RFC 3339 date-time. */
+const isDated = (v: LifecycleAttestationView): boolean => dateTimeMillis(v.createdAt) !== null;
+
 /** Earliest `metadata.createdAt` first, ties by nodeId (§8.10.1). The times are compared
  *  as times, so `…:00.500Z` follows `…:00Z`. A value that is not an RFC 3339 date-time
  *  stands before every one that is. */
@@ -195,8 +199,12 @@ function compareLifecycleOrder(
  * revises), ordered by `metadata.createdAt`, ties by nodeId. A signer-matched
  * `reinstates` counts only when its `priorWithdrawalNodeId` is the nodeId of the
  * latest signer-matched `withdraws` before it in that order; one that names anything
- * else is listed in `unmatchedReinstatements` and does not move the status. The status
- * is read from the latest counting node among withdraws, reinstates and supersedes
+ * else is listed in `unmatchedReinstatements` and does not move the status. So is a
+ * `reinstates` whose `createdAt` is not an RFC 3339 date-time: it lifts nothing.
+ * A signer-matched `withdraws` whose `createdAt` is not one stands, whatever else is in
+ * the chain: no reinstatement lifts it, one that names it included, and no supersession
+ * replaces it. The status is then withdrawn. Otherwise it is read from the latest
+ * counting node among withdraws, reinstates and supersedes
  * (`LIFECYCLE_STATUS_ATTESTATION_TYPES`):
  *   - `withdraws` → withdrawn;
  *   - `supersedes` → superseded;
@@ -217,12 +225,22 @@ export function resolveLifecycleFromChain(
     .sort(compareLifecycleOrder);
 
   const signerMatched: LifecycleAttestationView[] = [];
+  // A withdrawal whose date cannot be read stands, whatever else is in the chain.
+  let undatedWithdrawal: LifecycleAttestationView | undefined;
   const unmatchedReinstatements: string[] = [];
   let priorWithdrawal: LifecycleAttestationView | undefined;
   for (const v of chain) {
     if (!v.signerMatchesTarget || !LIFECYCLE_STATUS_ATTESTATION_TYPES.includes(v.type)) continue;
-    if (v.type === ATTESTATION_WITHDRAWS) priorWithdrawal = v;
-    if (v.type === ATTESTATION_REINSTATES && (!priorWithdrawal || v.priorWithdrawalNodeId !== priorWithdrawal.nodeId)) {
+    if (v.type === ATTESTATION_WITHDRAWS) {
+      priorWithdrawal = v;
+      if (!isDated(v)) undatedWithdrawal = v;
+    }
+    // An undated node stands before every dated one, so only an undated withdrawal can
+    // precede an undated reinstatement, and `isDated` here refuses both.
+    if (
+      v.type === ATTESTATION_REINSTATES &&
+      !(priorWithdrawal && isDated(priorWithdrawal) && v.priorWithdrawalNodeId === priorWithdrawal.nodeId)
+    ) {
       unmatchedReinstatements.push(v.nodeId);
       continue;
     }
@@ -234,16 +252,18 @@ export function resolveLifecycleFromChain(
     .find((v) => v.type === ATTESTATION_SUPERSEDES);
 
   let status: LifecycleStatus = 'active';
-  if (latest?.type === ATTESTATION_WITHDRAWS) status = 'withdrawn';
+  if (undatedWithdrawal || latest?.type === ATTESTATION_WITHDRAWS) status = 'withdrawn';
   else if (latest?.type === ATTESTATION_SUPERSEDES) status = 'superseded';
   // A reinstatement returns the node to where it stood before the withdrawal:
   // superseded if a counting supersedes precedes it, which it does whenever one
   // exists, since the reinstatement is the latest counting node.
   else if (latest?.type === ATTESTATION_REINSTATES && latestSupersede) status = 'superseded';
 
-  const latestWithdraw = [...signerMatched]
-    .reverse()
-    .find((v) => v.type === ATTESTATION_WITHDRAWS);
+  // The withdrawal that gives the status; the latest one when none does.
+  const latestWithdraw =
+    latest?.type === ATTESTATION_WITHDRAWS
+      ? latest
+      : (undatedWithdrawal ?? [...signerMatched].reverse().find((v) => v.type === ATTESTATION_WITHDRAWS));
   const latestReinstate = [...signerMatched]
     .reverse()
     .find((v) => v.type === ATTESTATION_REINSTATES);

@@ -20,6 +20,7 @@ import {
   LEGACY_JSON_CANONICALIZATION,
   ATTESTATION_WITHDRAWS,
   ATTESTATION_REINSTATES,
+  ATTESTATION_SUPERSEDES,
   type CarriedLifecycleNode,
 } from './index.ts';
 
@@ -43,16 +44,18 @@ const SEED = Uint8Array.from(Array.from({ length: 32 }, (_u, i) => (i * 11 + 5) 
 function buildAttestation(opts: {
   type: string;
   targetNodeId?: string;
-  createdAt: string;
+  /** Null for a node whose metadata has no `createdAt`. */
+  createdAt: string | null;
   signer?: typeof PUBLISHER;
   seed?: Uint8Array;
   reason?: string;
   effectiveAt?: string;
   priorWithdrawalNodeId?: string;
+  successorNodeId?: string;
 }): CarriedLifecycleNode {
   const seed = opts.seed ?? SEED;
   const base: Record<string, unknown> = {
-    metadata: { schemaVersion: '0.1.0', packageId: '00000000-0000-4000-8000-000000000001', createdAt: opts.createdAt },
+    metadata: { schemaVersion: '0.1.0', packageId: '00000000-0000-4000-8000-000000000001', ...(opts.createdAt !== null ? { createdAt: opts.createdAt } : {}) },
     type: opts.type,
     signer: opts.signer ?? PUBLISHER,
     targetNodeId: opts.targetNodeId ?? CONTENT_NODE_ID,
@@ -60,6 +63,7 @@ function buildAttestation(opts: {
     ...(opts.reason !== undefined ? { reason: opts.reason } : {}),
     ...(opts.effectiveAt !== undefined ? { effectiveAt: opts.effectiveAt } : {}),
     ...(opts.priorWithdrawalNodeId !== undefined ? { priorWithdrawalNodeId: opts.priorWithdrawalNodeId } : {}),
+    ...(opts.successorNodeId !== undefined ? { successorNodeId: opts.successorNodeId } : {}),
   };
   const contentHash = { sha256: computeContentHashSha256(base, LEGACY_JSON_CANONICALIZATION) };
   const node = { ...base, contentHash };
@@ -139,8 +143,8 @@ test('no carried nodes ⇒ an empty active chain (caller falls back to STATE/leg
 // --- §8.10.1: the order, and the withdrawal a reinstatement names -----------
 
 const at = (second: number) => `2026-06-02T00:00:${String(second).padStart(2, '0')}Z`;
-const withdraws = (createdAt: string, extra: object = {}) => buildAttestation({ type: ATTESTATION_WITHDRAWS, createdAt, reason: 'a stated reason', ...extra });
-const reinstates = (createdAt: string, priorWithdrawalNodeId: string, extra: object = {}) =>
+const withdraws = (createdAt: string | null, extra: object = {}) => buildAttestation({ type: ATTESTATION_WITHDRAWS, createdAt, reason: 'a stated reason', ...extra });
+const reinstates = (createdAt: string | null, priorWithdrawalNodeId: string, extra: object = {}) =>
   buildAttestation({ type: ATTESTATION_REINSTATES, createdAt, priorWithdrawalNodeId, ...extra });
 
 test('a reinstatement that names the latest withdrawal before it lifts it, through a second round', () => {
@@ -210,6 +214,85 @@ test('two attestations with the same createdAt are ordered by nodeId, lower firs
     seen.add(expected);
   }
   assert.equal(seen.size, 2, 'both orders were seen');
+});
+
+/** Values of `createdAt` that are not an RFC 3339 date-time; null leaves the member out. */
+const UNREADABLE = ['March 2026', '2026-06-02', '2026-06-02T00:00:09', '9', '', null];
+
+test('withdrawn, reinstated, withdrawn again at a time that cannot be read: withdrawn', () => {
+  const w1 = withdraws(at(1));
+  const r1 = reinstates(at(2), w1.nodeId);
+  assert.equal(resolve([w1, r1]).status, 'active', 'control');
+  assert.equal(resolve([w1, r1, withdraws(at(3))]).status, 'withdrawn', 'control: a date that can be read');
+  for (const createdAt of UNREADABLE) {
+    const w2 = withdraws(createdAt, { reason: 'the second reason' });
+    for (const order of [[w1, r1, w2], [w2, r1, w1]]) {
+      const r = resolve(order);
+      assert.equal(r.status, 'withdrawn', JSON.stringify(createdAt));
+      assert.equal(r.withdrawnReason, 'the second reason', 'the withdrawal that stands is the one reported');
+      assert.equal('unmatchedReinstatements' in r, false, 'the reinstatement names the withdrawal it lifts');
+    }
+  }
+});
+
+test('a withdrawal at a time that cannot be read is not lifted by a reinstatement that names it', () => {
+  for (const createdAt of UNREADABLE) {
+    const w = withdraws(createdAt);
+    const re = reinstates(at(9), w.nodeId);
+    const r = resolve([w, re]);
+    assert.equal(r.status, 'withdrawn', JSON.stringify(createdAt));
+    assert.deepEqual(r.unmatchedReinstatements, [re.nodeId]);
+    assert.equal(r.chain.length, 2, 'both stay in the chain');
+    assert.equal(r.reinstatedAt, undefined);
+  }
+});
+
+test('a reinstatement at a time that cannot be read lifts nothing, and is reported', () => {
+  const w = withdraws(at(1));
+  for (const createdAt of UNREADABLE) {
+    const re = reinstates(createdAt, w.nodeId);
+    const r = resolve([w, re]);
+    assert.equal(r.status, 'withdrawn', JSON.stringify(createdAt));
+    assert.deepEqual(r.unmatchedReinstatements, [re.nodeId]);
+    assert.equal(r.reinstatedAt, undefined);
+    // Neither date can be read, whichever nodeId is the lower.
+    for (const other of UNREADABLE) {
+      const undated = withdraws(other);
+      const both = reinstates(createdAt, undated.nodeId);
+      const pair = resolve([undated, both]);
+      assert.equal(pair.status, 'withdrawn', JSON.stringify([other, createdAt]));
+      assert.deepEqual(pair.unmatchedReinstatements, [both.nodeId]);
+    }
+    // One that can be read still lifts it.
+    assert.equal(resolve([w, re, reinstates(at(2), w.nodeId)]).status, 'active');
+  }
+});
+
+test('a withdrawal at a time that cannot be read is not replaced by a supersession, whatever its date', () => {
+  const supersedes = (createdAt: string | null) => buildAttestation({ type: ATTESTATION_SUPERSEDES, createdAt, successorNodeId: 'f'.repeat(64) });
+  assert.equal(resolve([withdraws(at(1)), supersedes(at(2))]).status, 'superseded', 'control: both dates can be read');
+  for (const createdAt of UNREADABLE) {
+    const w = withdraws(createdAt, { reason: 'the reason that stands' });
+    for (const other of [at(2), ...UNREADABLE]) {
+      const s = supersedes(other);
+      const later = withdraws(at(3));
+      for (const chain of [[w, s], [s, w], [w, s, reinstates(at(4), w.nodeId)], [w, s, later, reinstates(at(4), later.nodeId)]]) {
+        const r = resolve(chain);
+        assert.equal(r.status, 'withdrawn', JSON.stringify([createdAt, other]));
+        assert.equal(r.withdrawnReason, 'the reason that stands');
+      }
+    }
+    // The date of the supersession alone takes nothing from the rules for dated nodes.
+    assert.equal(resolve([supersedes(createdAt)]).status, 'superseded');
+    assert.equal(resolve([supersedes(createdAt), withdraws(at(1))]).status, 'withdrawn');
+  }
+});
+
+test('a third party\'s withdrawal at a time that cannot be read does not move the status', () => {
+  const w = withdraws(at(1));
+  const re = reinstates(at(2), w.nodeId);
+  const third = withdraws('March 2026', { signer: OUTSIDER, seed: SEED.map((b) => b ^ 0x55) });
+  assert.equal(resolve([w, re, third]).status, 'active');
 });
 
 // --- §8.8.1: an entry that names the record and does not hold ---------------

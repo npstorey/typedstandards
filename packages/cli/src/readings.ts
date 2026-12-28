@@ -147,8 +147,8 @@ const LIFECYCLE_SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } 
 
 // LIFECYCLE_ATTESTATION_OTHER_RECORD and LIFECYCLE_REINSTATEMENT_UNMATCHED,
 // trust-signal.ts: a carried node that names another record, and a reinstatement that
-// does not name the latest withdrawal before it (spec §8.8.1, §8.10.1). Both are
-// reported and neither moves the status.
+// does not name the latest withdrawal before it, or whose date or that withdrawal's
+// cannot be read (spec §8.8.1, §8.10.1). Both are reported and neither moves the status.
 const LIFECYCLE_OTHER_RECORD: Tier = 'attention';
 const LIFECYCLE_REINSTATEMENT_UNMATCHED: Tier = 'attention';
 

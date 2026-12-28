@@ -820,8 +820,8 @@ export const LIFECYCLE_ATTESTATION_OTHER_RECORD: TrustSignalDescriptor = {
 /** A reinstatement lifts only the withdrawal it names (spec §8.10.1). */
 export const LIFECYCLE_REINSTATEMENT_UNMATCHED: TrustSignalDescriptor = {
   tier: 'attention',
-  label: 'Reinstatement does not name the latest withdrawal',
-  detail: 'A reinstatement from the publisher does not name the latest withdrawal before it, so it does not change the status.',
+  label: 'Reinstatement does not lift the withdrawal',
+  detail: 'A reinstatement from the publisher does not name the latest withdrawal before it, or one of the two has a creation time that cannot be read, so it does not change the status.',
 };
 export const LIFECYCLE_ATTESTATION_SIGNER_MATCH_SIGNALS: Record<
   BiStateKey,
