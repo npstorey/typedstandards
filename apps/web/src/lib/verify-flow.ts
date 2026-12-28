@@ -205,7 +205,8 @@ export class VerifyFlowError extends Error {}
 
 /** A record's file refused before check #1 for what its text is. It stops the
  *  verification: it is not content that could not be fetched (check #1
- *  `unavailable`), and no other commitment address is tried past it. */
+ *  `unavailable`), and no other commitment address is tried past it. A key document is
+ *  read by the same rules; one they refuse is not used, and the run goes on. */
 export class RefusedRecordTextError extends VerifyFlowError {}
 
 /** A record's file whose bytes are not UTF-8 text (specification §8.2). `source` is
@@ -243,7 +244,7 @@ export class NotIJsonError extends RefusedRecordTextError {
   }
 }
 
-/** Parse a commitment's or a package's text strictly; a repeated member name is a
+/** Parse a commitment's, a package's or a key document's text strictly; a repeated member name is a
  *  `NotIJsonError` naming `source`. Any other text parses as `JSON.parse` parses it,
  *  and one that is not JSON throws what `JSON.parse` throws. */
 function parseRecordText(text: string, source: string): unknown {
@@ -255,10 +256,10 @@ function parseRecordText(text: string, source: string): unknown {
   }
 }
 
-/** The text of a record's file, read as UTF-8 from its bytes: one byte order mark at
+/** The text of a record's file or a key document, read as UTF-8 from its bytes: one byte order mark at
  *  the very start is skipped, and bytes that are not UTF-8 are a `NotUtf8Error`
  *  naming `source`. */
-function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
+export function decodeRecordBytes(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>, source: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -333,10 +334,9 @@ export interface ResolvedInput {
   fullyOffline: boolean;
 }
 
-/** GET a JSON document. `strict` names what a commitment or package read is, and
- *  reads its bytes with `decodeRecordBytes` and `parseRecordText`; the trust-registry
- *  reads pass none and keep `Response.json()`. */
-async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' | 'package'): Promise<unknown> {
+/** GET a JSON document, its bytes read with `decodeRecordBytes` and `parseRecordText`.
+ *  `what` is how a refusal names it. */
+async function getJson(url: string, signal: AbortSignal | undefined, what: 'commitment' | 'package' | 'trust registry'): Promise<unknown> {
   let res: Awaited<ReturnType<typeof fetch>>;
   try {
     // Plain GET, no custom headers (see the module header re: CORS — preflight and,
@@ -366,11 +366,8 @@ async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' 
   // body decides (#140).
   if (!ct.includes('json') && !/^text\/plain\s*(;|$)/i.test(ct)) throw notJson();
   try {
-    if (strict) {
-      const source = `The ${strict} at ${shortUrl(url)}`;
-      return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
-    }
-    return await res.json();
+    const source = `The ${what} at ${shortUrl(url)}`;
+    return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
   } catch (err) {
     if (err instanceof SyntaxError) throw notJson();
     throw err;
@@ -922,11 +919,11 @@ export async function resolveInput(
     registrySource = { kind: 'inline' };
   } else if (registryUrl) {
     try {
-      registry = validateRegistry(await getJson(registryUrl, signal));
+      registry = validateRegistry(await getJson(registryUrl, signal, 'trust registry'));
       if (!registry) declaredUnused = 'could not be read';
     } catch (err) {
       if (signal?.aborted) throw err;
-      declaredUnused = 'could not be fetched';
+      declaredUnused = err instanceof RefusedRecordTextError ? 'could not be read' : 'could not be fetched';
     }
     registrySource = { kind: 'fetched', url: registryUrl };
     if (declaredUnused && carriesRegistry) {
@@ -1397,10 +1394,12 @@ export async function recheckKeyTrustLive(
       'This record’s trust-registry URL is not https:, so it cannot confirm key trust against the publisher’s domain.',
     );
   }
-  const liveRegistry = validateRegistry(await getJson(url, signal));
-  if (!liveRegistry) {
-    throw new VerifyFlowError(`The live registry at ${shortUrl(url)} is not a valid trust registry.`);
-  }
+  const notValid = `The live registry at ${shortUrl(url)} is not a valid trust registry.`;
+  const document = await getJson(url, signal, 'trust registry').catch((err: unknown) => {
+    throw err instanceof RefusedRecordTextError ? new VerifyFlowError(notValid) : err;
+  });
+  const liveRegistry = validateRegistry(document);
+  if (!liveRegistry) throw new VerifyFlowError(notValid);
   const directory = await fetchHostDirectory(globalThis.fetch, HOST_DIRECTORY_PATH, signal);
   if (directory === 'unavailable') {
     throw new VerifyFlowError('The typedstandards.org publisher directory could not be loaded.');

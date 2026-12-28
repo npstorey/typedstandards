@@ -44,7 +44,7 @@ import dns from 'node:dns';
 import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { parseStrictJson, rejectingChecks, validateRegistry, type RejectingCheck, type TrustRegistry } from '@typedstandards/verify-core';
-import { buildVerifyInput, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
+import { buildVerifyInput, decodeRecordBytes, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
 import { isPublicHost, utcDay } from './lookup-count.ts';
 import {
   DECLARATION_PATH,
@@ -254,9 +254,20 @@ export interface FetchOptions {
   ca?: string;
 }
 
+/** A body's text, read as the site reads a record's file: UTF-8, with one byte order mark
+ *  at the start skipped. `null` when its bytes are not UTF-8 or a second mark follows. */
+function bodyText(body: Uint8Array<ArrayBuffer>): string | null {
+  try {
+    const text = decodeRecordBytes(body, 'The body');
+    return text.startsWith('\ufeff') ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * GET an https address under the rules above. The body's text when the server
- * answers 200 within the bounds; `null` otherwise, a redirect among them.
+ * GET an https address under the rules above. The body's text (`bodyText`) when the
+ * server answers 200 within the bounds; `null` otherwise, a redirect among them.
  */
 export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<string | null> {
   let url: URL;
@@ -310,7 +321,7 @@ export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<s
           }
           chunks.push(chunk);
         });
-        res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+        res.on('end', () => done(bodyText(Buffer.concat(chunks))));
         res.on('error', () => done(null));
       },
     );
