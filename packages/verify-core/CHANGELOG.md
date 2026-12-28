@@ -16,6 +16,10 @@ in).
 - **`checkSignerIdentity` requires its fourth argument**, `publicKey: string | undefined`. No registry entry is
   found without the envelope's key, so a caller that has none now passes `undefined`. What it returns is
   unchanged.
+- **A malformed trust registry has an error of its own.** A key lookup in a registry with no list of `keys`, or
+  with an entry that is null or undefined, throws `MalformedRegistryError`, whose message names
+  `validateRegistry`. `verifyRecord` and the other functions that look a key up throw the same error. An entry
+  of another wrong shape lists no key.
 - `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
   verify, as `REKOR_REASON_STATUS` does for check #8.
 
