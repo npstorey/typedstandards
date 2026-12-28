@@ -356,9 +356,10 @@ are on stderr. `--json` adds `checks`, verify-core's `checkAttestationNode` resu
 `--package` and `--blob` do not apply to an attestation and exit 2.
 
 **The exit rule.** `verify` exits 1 when any check reads **alarm**, and 0 otherwise. The
-alarms are the results that reject a record in the specification (§9.1.1). The tiers are
-typedstandards.org's verifier's (`apps/web/src/lib/trust-signal.ts`), table by table, and
-a test in this package compares the two:
+alarms are the results that reject a record in the specification (§9.1.1), read from
+verify-core's `REJECTING_RESULTS`. The other tiers are typedstandards.org's verifier's
+(`apps/web/src/lib/trust-signal.ts`), and a test in this package compares every tier with
+the site's, table by table:
 
 | Check | Alarm on | Site table (trust-signal.ts) |
 |---|---|---|

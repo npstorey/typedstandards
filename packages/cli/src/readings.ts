@@ -1,11 +1,12 @@
 // How each check's result reads (typedstandards#109 G0 D3). `verify` exits 1 when
 // any check reads `alarm`; `attention` readings print on stderr and do not fail.
 //
-// The tiers are COPIED from typedstandards.org's verifier, apps/web/src/lib/trust-signal.ts,
-// the table named beside each map below; readings.test.ts compares them. verify-core exports no classification of its
-// own; moving one shared table into verify-core is a candidate for a later core
-// minor (#109 G0 ruling, note 2). Each map is keyed by verify-core's status union,
-// so a status verify-core adds fails this file's typecheck until it is classified.
+// Which statuses read alarm comes from verify-core's REJECTING_RESULTS, the table of
+// specification §9.1.1 (`rejectingTiers`). The other tiers are COPIED from
+// typedstandards.org's verifier, apps/web/src/lib/trust-signal.ts, the table named
+// beside each map below; readings.test.ts compares every tier with the site's. Each map
+// is keyed by verify-core's status union, so a status verify-core adds fails this file's
+// typecheck until it is classified.
 //
 // Checks #7 (an RFC 3161 token) and #8 (a transparency-log inclusion proof) arise on
 // the commitment view a host serves (typedstandards#166). verify-core checks both
@@ -20,6 +21,8 @@ import {
   isKeyDerivedIdentifier,
   verifyAttestationNode,
   ATTESTATION_AUTHORIZATION_RULES,
+  REJECTING_RESULTS,
+  RFC3161_REASON_STATUS,
   type AttestationAuthorizationStatus,
   type AttestationCheck,
   type BlobRefVerifyReason,
@@ -28,6 +31,7 @@ import {
   type ContentHashStatus,
   type ContentProfileStatus,
   type KeyTrustStatus,
+  type RejectingResultsRow,
   type RekorCheckStatus,
   type Rfc3161FailReason,
   type SignerIdentityCheckStatus,
@@ -47,103 +51,92 @@ export interface Reading {
   tier: Tier;
 }
 
-// ENVELOPE_INTEGRITY_* and resolveEnvelopeIntegrity, trust-signal.ts:134-181.
+type RejectingStatus<K extends RejectingResultsRow> = {
+  [S in keyof (typeof REJECTING_RESULTS)[K]]: (typeof REJECTING_RESULTS)[K][S] extends 'rejects' ? S : never;
+}[keyof (typeof REJECTING_RESULTS)[K]];
+
+/** Each status of the check that rejects the node, at `alarm`. */
+function rejectingTiers<K extends RejectingResultsRow>(check: K): Record<RejectingStatus<K>, 'alarm'> {
+  const rejecting = Object.entries(REJECTING_RESULTS[check]).filter(([, answer]) => answer === 'rejects');
+  return Object.fromEntries(rejecting.map(([status]) => [status, 'alarm'])) as Record<RejectingStatus<K>, 'alarm'>;
+}
+
+// ENVELOPE_INTEGRITY_* and resolveEnvelopeIntegrity.
 const ENVELOPE_INTEGRITY = {
+  ...rejectingTiers('#1'),
   verified: 'verified',
-  altered: 'alarm',
   'unavailable:private': 'normal',
   'unavailable:unfetchable': 'attention',
 } as const satisfies Record<string, Tier>;
 
-// SIGNATURE_SIGNALS, trust-signal.ts:185.
-const SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
+// SIGNATURE_SIGNALS.
+const SIGNATURE = { true: 'verified', false: rejectingTiers('#2').signature_mismatch, null: rejectingTiers('#2').no_signature } as const satisfies Record<string, Tier>;
 
-// CONTENT_CANONICALIZATION_SIGNALS, trust-signal.ts:207.
+// CONTENT_CANONICALIZATION_SIGNALS.
 const CONTENT_CANONICALIZATION: Record<ContentCanonicalizationStatus, Tier> = {
   ok: 'verified',
   implicit: 'normal',
   unknown_canonicalization_rule: 'attention',
 };
 
-// CONTENT_HASH_SIGNALS, trust-signal.ts:228.
+// CONTENT_HASH_SIGNALS.
 const CONTENT_HASH: Record<ContentHashStatus, Tier> = {
+  ...rejectingTiers('#4'),
   ok: 'verified',
   legacy_relabeled: 'normal',
-  content_hash_mismatch: 'alarm',
   unresolved_rule: 'attention',
   contentHash_no_supported_algorithm: 'attention',
   content_bytes_unavailable: 'attention',
 };
 
-// KEY_TRUST_SIGNALS, trust-signal.ts:283.
+// KEY_TRUST_SIGNALS.
 const KEY_TRUST: Record<KeyTrustStatus, Tier> = {
+  ...rejectingTiers('#5'),
   active: 'verified',
   deprecated_valid: 'normal',
-  deprecated_invalid: 'alarm',
-  revoked: 'alarm',
-  unknown_status: 'alarm',
-  unknown_key: 'alarm',
   registry_unavailable: 'attention',
   legacy_embedded: 'normal',
   self_certified: 'normal',
 };
 
-// SIGNING_KEY_ID_SIGNALS, trust-signal.ts:402.
+// SIGNING_KEY_ID_SIGNALS.
 const SIGNING_KEY_ID: Record<SigningKeyIdConsistencyStatus, Tier> = {
+  ...rejectingTiers('#6'),
   ok: 'verified',
-  signingKeyId_mismatch: 'alarm',
   signingKeyId_absent: 'attention',
   kid_absent: 'normal',
 };
 
-// TIMESTAMP_SIGNALS, trust-signal.ts:436.
-const TIMESTAMP = { verified: 'verified', failed: 'alarm', unconfirmed: 'attention', absent: 'normal' } as const satisfies Record<string, Tier>;
+// TIMESTAMP_SIGNALS.
+const TIMESTAMP = { ...rejectingTiers('#7'), verified: 'verified', unconfirmed: 'attention', absent: 'normal' } as const satisfies Record<string, Tier>;
 
 /**
- * Check #7's reading of a token that did not verify, by its reason: the site's
- * TIMESTAMP_FAILURE_CLASS (trust-signal.ts:507) classes each reason `fails`, read
- * as its `failed`, or `caveats`, read as its `unconfirmed`. A reason verify-core
- * adds fails this file's typecheck until it is classified here.
+ * Check #7's reading of a token that did not verify, by its reason: the tier of the
+ * status verify-core's RFC3161_REASON_STATUS gives the reason. readings.test.ts
+ * compares it with the site's TIMESTAMP_FAILURE_CLASS.
  */
-export const TIMESTAMP_REASON_TIERS = {
-  parse_error: TIMESTAMP.failed,
-  imprint_mismatch: TIMESTAMP.failed,
-  no_message_digest: TIMESTAMP.failed,
-  content_not_bound: TIMESTAMP.failed,
-  no_signing_cert: TIMESTAMP.failed,
-  eku_not_timestamping: TIMESTAMP.failed,
-  genTime_outside_validity: TIMESTAMP.failed,
-  signature_invalid: TIMESTAMP.failed,
-  chain_signature_invalid: TIMESTAMP.failed,
-  unexpected_algorithm: TIMESTAMP.unconfirmed,
-  untrusted_root: TIMESTAMP.unconfirmed,
-  chain_incomplete: TIMESTAMP.unconfirmed,
-  chain_algorithm_unsupported: TIMESTAMP.unconfirmed,
-  chain_outside_validity: TIMESTAMP.unconfirmed,
-} as const satisfies Record<Rfc3161FailReason, Tier>;
+export const TIMESTAMP_REASON_TIERS = Object.fromEntries(
+  Object.entries(RFC3161_REASON_STATUS).map(([reason, status]) => [reason, TIMESTAMP[status]]),
+) as Readonly<Record<Rfc3161FailReason, Tier>>;
 
 // REKOR_SIGNALS, trust-signal.ts.
-const REKOR: Record<RekorCheckStatus, Tier> = { included: 'verified', matched: 'verified', failed: 'alarm', unconfirmed: 'attention', absent: 'normal' };
+const REKOR: Record<RekorCheckStatus, Tier> = { ...rejectingTiers('#8'), included: 'verified', matched: 'verified', unconfirmed: 'attention', absent: 'normal' };
 
 /** The tier of check #8's `included` reading: an inclusion proof and its signed
  *  checkpoint that verify offline. Set here only. */
 export const REKOR_INCLUDED_TIER: Tier = REKOR.included;
 
-// BLOB_REF_REASON_SIGNALS, trust-signal.ts:678 (a reference that verifies reads
-// `verified`, BLOB_REFS_SIGNALS, trust-signal.ts:608).
+// BLOB_REF_REASON_SIGNALS (a reference that verifies reads `verified`, BLOB_REFS_SIGNALS).
 const BLOB_REF_REASON: Record<BlobRefVerifyReason, Tier> = {
-  invalid_ref: 'alarm',
+  ...rejectingTiers('#9'),
   fetch_failed: 'attention',
-  size_mismatch: 'alarm',
-  hash_mismatch: 'alarm',
 };
 
-// LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS, trust-signal.ts:763, and
-// LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS, trust-signal.ts:750.
-const LIFECYCLE_NODE_ID = { true: 'verified', false: 'alarm' } as const satisfies Record<string, Tier>;
+// LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS and LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.
+const LIFECYCLE_NODE_ID = { true: 'verified', false: rejectingTiers('#10').node_id_mismatch } as const satisfies Record<string, Tier>;
 // A carried node that names the record and has no signature is not one the signer made
 // (spec §8.8.1), so it reads as one whose signature does not verify.
-const LIFECYCLE_SIGNATURE = { true: 'verified', false: 'alarm', null: 'alarm' } as const satisfies Record<string, Tier>;
+const LIFECYCLE_SIGNATURE = { true: 'verified', false: rejectingTiers('#10').signature_invalid, null: rejectingTiers('#10').unsigned } as const satisfies Record<string, Tier>;
 
 // LIFECYCLE_ATTESTATION_OTHER_RECORD and LIFECYCLE_REINSTATEMENT_UNMATCHED,
 // trust-signal.ts: a carried node that names another record, and a reinstatement that
@@ -177,33 +170,32 @@ const LIFECYCLE_MISSING_FIELD = {
   other_signer: 'normal',
 } as const satisfies Record<string, Tier>;
 
-// TYPE_RESOLUTION_SIGNALS, trust-signal.ts:839.
+// TYPE_RESOLUTION_SIGNALS.
 const TYPE_RESOLUTION: Record<TypeResolutionStatus, Tier> = {
   ok: 'verified',
   implicit: 'normal',
   unknown_type: 'attention',
 };
 
-// SIGNER_IDENTITY_SIGNALS, trust-signal.ts:855.
+// SIGNER_IDENTITY_SIGNALS.
 const SIGNER_IDENTITY: Record<SignerIdentityCheckStatus, Tier> = {
+  ...rejectingTiers('#14'),
   ok: 'verified',
-  signer_identity_mismatch: 'alarm',
   no_signer: 'normal',
   no_registry_identity: 'normal',
   key_derived_match: 'normal',
-  key_derived_mismatch: 'alarm',
 };
 
 // CAPTURE_METHOD_VOCAB_SIGNALS, trust-signal.ts: a value outside the profile's
 // vocabulary rejects the record (spec §9.2 check #15).
 const CAPTURE_METHOD_VOCAB: Record<CaptureMethodVocabStatus, Tier> = {
+  ...rejectingTiers('#15'),
   ok: 'verified',
-  captureMethod_unknown: 'alarm',
   producerProfile_bundle_unresolved: 'normal',
   no_capture_method: 'normal',
 };
 
-// CONTENT_PROFILE_SIGNALS, trust-signal.ts:946.
+// CONTENT_PROFILE_SIGNALS.
 const CONTENT_PROFILE: Record<ContentProfileStatus, Tier> = {
   ok: 'verified',
   contentProfile_absent: 'normal',

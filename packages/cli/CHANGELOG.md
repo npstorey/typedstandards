@@ -3,6 +3,11 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+- The statuses on which `verify` exits 1 are read from verify-core's `REJECTING_RESULTS`, the table of
+  specification §9.1.1, and check #7's from its `RFC3161_REASON_STATUS`. They are the statuses 0.6.0 fails.
+
 ## 0.6.0 — 2026-12-28
 
 **A minor bump**: `verify` reads new fields and prints new ones, and it exits 1 on some records on which it
