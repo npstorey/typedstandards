@@ -85,6 +85,7 @@ import {
   SIGNER_IDENTITY_SUPPLIED_REGISTRY,
   LIFECYCLE_STATE_SIGNALS,
   LIFECYCLE_SOURCE_SIGNALS,
+  LIFECYCLE_SOURCE_NO_COUNTING_EVENT,
   ATTESTATION_AUTHORIZATION_SIGNALS,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS,
   LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS,
@@ -1945,7 +1946,10 @@ export function buildCheckRows(
   // (listed under the fields they lack).
   {
     const life = result.lifecycle;
-    const source = LIFECYCLE_SOURCE_SIGNALS[life.source];
+    // Every event that counts toward the status leaves its time on the resolution.
+    const counted = [life.withdrawnAt, life.reinstatedAt, life.supersededAt].some((t) => t !== undefined);
+    const source =
+      life.source === 'attestation-chain' && !counted ? LIFECYCLE_SOURCE_NO_COUNTING_EVENT : LIFECYCLE_SOURCE_SIGNALS[life.source];
     const math: MathLine[] = [
       { label: 'State', value: life.status },
       { label: 'Derived from', value: source.label },

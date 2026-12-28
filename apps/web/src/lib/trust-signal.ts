@@ -778,6 +778,13 @@ export const LIFECYCLE_SOURCE_SIGNALS: Record<LifecycleSource, TrustSignalDescri
   },
 };
 
+/** `attestation-chain`, when no event in the chain counts toward the status. */
+export const LIFECYCLE_SOURCE_NO_COUNTING_EVENT: TrustSignalDescriptor = {
+  tier: 'normal',
+  label: 'No carried event counts toward the status',
+  detail: 'Lifecycle events are carried with this record, and none of them is one that changes its status.',
+};
+
 // #10 per-attestation signals. Integrity of a lifecycle event (signature,
 // node-id) alarms when false — a forged or altered transition. The signer-match,
 // timestamp, and Rekor checks are NOT failures when false: a non-signer-matched

@@ -1,6 +1,6 @@
 // The input rules of G0 D3 (typedstandards#109): a key produce-core would drop is
-// refused, not signed around; vcsRef is answered by name; a file is signed inline
-// only as exact UTF-8.
+// refused, not signed around; a file is signed inline only as exact UTF-8. `vcsRef`
+// is in vcsref.test.ts.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,7 +74,7 @@ test('--output-file: exact UTF-8 inline under raw-bytes/v1, a byte-order mark ke
   assert.equal((pkg['contentHash'] as { sha256: string }).sha256, createHash('sha256').update(bytes).digest('hex'));
 });
 
-test('--output-file refuses: bytes that are not UTF-8, an input with no type, another rule, raw-bytes/v1 by reference, an output already given', async () => {
+test('--output-file refuses: bytes that are not UTF-8, an input with no type, another rule, an output already given; --output-url needs it, and --content-type needs --output-url', async () => {
   const cases: Array<[unknown, Record<string, string | Uint8Array>, string[], RegExp]> = [
     [fileInput(), { 'f.bin': new Uint8Array([0xff, 0xfe, 0x00]) }, ['--output-file', 'f.bin'], /is not UTF-8 text, so it cannot be signed inline/],
     [{ ...fileInput(), type: undefined }, { 'f.txt': 'x' }, ['--output-file', 'f.txt'], /needs a v0\.1 envelope, and the input has no type/],

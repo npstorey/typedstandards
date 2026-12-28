@@ -1,6 +1,6 @@
-// The publish script's fixture, scripts/fixtures/published-verify.bundle.json:
-// the bundle the published `verify` must read as ok and withdrawn. Its provenance
-// is this test. It regenerates the fixture from the RFC 8032 §7.1 TEST 1 seed and
+// The fixture of the root scripts/publish.mjs,
+// packages/cli/scripts/fixtures/published-verify.bundle.json: the bundle the
+// published `verify` must read as ok and withdrawn. Its provenance is this test. It regenerates the fixture from the RFC 8032 §7.1 TEST 1 seed and
 // fixed ids through the built CLI (sign, withdraw, view), and requires the
 // committed bytes to equal the regenerated ones.
 
