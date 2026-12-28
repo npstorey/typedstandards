@@ -96,7 +96,7 @@ async function runOffline(raw: string): Promise<{ result: VerifyResult; fetches:
   try {
     const resolved = await resolveInput('bundle', raw);
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const lifecycle = resolveCarriedLifecycle(resolved.commitment);
+    const lifecycle = resolveCarriedLifecycle(resolved.commitment, resolved.pkg);
     const result = await runVerify(vinput, resolved.registry, lifecycle);
     return { result, fetches, fullyOffline: resolved.fullyOffline };
   } finally {
@@ -507,7 +507,7 @@ async function runWithRegistryUrl(field: 'trustRegistryUrl' | 'trustRegistryUrlL
     const result = await runVerify(
       vinput,
       resolved.registry,
-      resolveCarriedLifecycle(resolved.commitment),
+      resolveCarriedLifecycle(resolved.commitment, resolved.pkg),
       resolved.registryProvenance,
     );
     const rows = buildCheckRows(result, vinput, resolved.commitment, registryMetaOf(resolved));
@@ -586,7 +586,7 @@ async function capturedPage(short: (typeof CAPTURED)[number]) {
   try {
     const resolved = await resolveInput('bundle', fixture(short));
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
     const meta = registryMetaOf(resolved);
     return {
       resolved,
@@ -719,7 +719,7 @@ test('Q15 captured bundles online: the re-check fetches the declared https: regi
       });
       const resolved = await resolveInput('url', hostedUrl);
       const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-      const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+      const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
       assert.equal(resolved.registryProvenance, 'declared-url', short);
       const rows = buildCheckRows(result, vinput, resolved.commitment, registryMetaOf(resolved));
       assert.equal(rowIn(rows, '5').signal.label, KEY_TRUST_SIGNALS.active.label, short);

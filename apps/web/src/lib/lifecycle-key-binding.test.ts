@@ -93,13 +93,13 @@ function resolvedWith(commitment: Commitment, registryProvenance: TrustRegistryP
 }
 
 test('resolveCarriedLifecycle: a withdrawal signed by the record\'s own key reads withdrawn', () => {
-  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(RECORD_KEY));
+  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(RECORD_KEY), null);
   assert.equal(r?.status, 'withdrawn');
   assert.equal(r?.chain[0].keyBound, true);
 });
 
 test('resolveCarriedLifecycle: a withdrawal signed by an unbound key naming the record\'s identifier reads active', () => {
-  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(OTHER_KEY));
+  const r = resolveCarriedLifecycle(commitmentWithdrawnBy(OTHER_KEY), null);
   assert.equal(r?.chain.length, 1, 'surfaced in the chain');
   assert.equal(r?.chain[0].keyBound, false);
   assert.equal(r?.status, 'active');

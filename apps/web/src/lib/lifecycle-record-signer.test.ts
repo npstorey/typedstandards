@@ -1,0 +1,89 @@
+// Check #10 counts a lifecycle event by the record's signer, and the record's signer
+// is the one its signed package names (specification §8.8.1). The view's top-level
+// `signer` is the host's copy; it is not read for this when the package is at hand.
+//
+// Run through the /verify page's own flow in bundle mode, offline. Each bundle is
+// minted here with throwaway keys; nothing is captured.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign as nodeSign } from 'node:crypto';
+import { deriveKeyDerivedIdentifier, recomputePackageHash } from '@typedstandards/verify-core';
+import { resolveInput, verifyResolved } from './verify-flow.ts';
+
+interface Party {
+  signer: { bindingTier: string; identifier: string; displayName: string };
+  sign(hashHex: string): { algorithm: string; publicKey: string; signature: string; kid: string };
+}
+
+/** A party with its own key: named by `identifier`, or by the identifier its key derives. */
+function party(displayName: string, identifier?: string): Party {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spki = Buffer.from(publicKey.export({ type: 'spki', format: 'der' })).toString('base64');
+  const id = identifier ?? deriveKeyDerivedIdentifier(spki);
+  return {
+    signer: { bindingTier: identifier ? 'platform' : 'pseudonymous', identifier: id, displayName },
+    sign: (hashHex) => ({
+      algorithm: 'Ed25519',
+      publicKey: spki,
+      signature: Buffer.from(nodeSign(null, Buffer.from(hashHex, 'utf8'), privateKey)).toString('base64'),
+      kid: id,
+    }),
+  };
+}
+
+const PUBLISHER = party('Example publisher', 'platform:example-publisher');
+const OTHER = party('Another party');
+
+/** A record PUBLISHER signed, carrying one withdrawal of it that `by` signed; `viewSigner` is the view's top-level copy. */
+function bundle(by: Party, viewSigner: Party['signer'] | undefined): string {
+  const pkg: Record<string, unknown> = {
+    type: 'content/analysis/v1',
+    signer: PUBLISHER.signer,
+    contentHash: {},
+    output: 'A short note.',
+    metadata: { createdAt: '2026-06-07T00:00:00.000Z', signingKeyId: PUBLISHER.signer.identifier },
+  };
+  const packageHash = recomputePackageHash(pkg);
+  const node: Record<string, unknown> = {
+    type: 'attestation/withdraws/v1',
+    targetNodeId: packageHash,
+    signer: by.signer,
+    contentHash: {},
+    metadata: { createdAt: '2026-06-08T00:00:00.000Z', signingKeyId: by.signer.identifier },
+    effectiveAt: '2026-06-08T00:00:00.000Z',
+    reason: 'a stated reason',
+  };
+  const nodeId = recomputePackageHash(node);
+  return JSON.stringify({
+    protocolVersion: '0.1.0',
+    packageHash,
+    package: pkg,
+    signature: PUBLISHER.sign(packageHash),
+    ...(viewSigner ? { signer: viewSigner } : {}),
+    lifecycleAttestations: [{ node, nodeId, signature: by.sign(nodeId) }],
+  });
+}
+
+async function lifecycleOf(text: string) {
+  const { result } = await verifyResolved(await resolveInput('bundle', text));
+  assert.equal(result.envelopeIntegrity.status, 'verified');
+  assert.equal(result.signatureValid, true);
+  assert.equal(result.lifecycle.source, 'attestation-chain');
+  assert.equal(result.lifecycle.chain[0].signatureValid, true);
+  return result.lifecycle.status;
+}
+
+const COPIES: Array<[string, Party['signer'] | undefined]> = [
+  ['the package\'s signer', PUBLISHER.signer],
+  ['no signer', undefined],
+  ['another party', OTHER.signer],
+];
+
+test('a withdrawal by the signer the package names moves the status, whatever the view\'s copy says', async () => {
+  for (const [copy, signer] of COPIES) assert.equal(await lifecycleOf(bundle(PUBLISHER, signer)), 'withdrawn', `the view names ${copy}`);
+});
+
+test('a withdrawal by another party does not move the status, whatever the view\'s copy says', async () => {
+  for (const [copy, signer] of COPIES) assert.equal(await lifecycleOf(bundle(OTHER, signer)), 'active', `the view names ${copy}`);
+});

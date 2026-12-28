@@ -1075,8 +1075,9 @@ export function buildVerifyInput(
  * depth). The result is injected as `deps.lifecycleResolution` — the same mechanism
  * the civicaitools.org server uses for its DB-resolved chain — so the browser reaches
  * `source: 'attestation-chain'` having verified each node itself (hash, signature,
- * reachability). The target signer is the content node's `signer.identifier`; with
- * none, no attestation can signer-match, so the status honestly stays active.
+ * reachability). The target signer is the `signer.identifier` of the signed package
+ * `pkg`; with none there, no attestation can signer-match, so the status honestly stays
+ * active. When the package is not at hand (`pkg` is null), it is the view's copy.
  *
  * An attestation moves the status only when its signing key is bound to the signer
  * it names (typedstandards#113). What can bind it is passed to verify-core: the
@@ -1085,13 +1086,15 @@ export function buildVerifyInput(
  */
 export function resolveCarriedLifecycle(
   commitment: Commitment,
+  pkg: Record<string, unknown> | null,
   registry?: TrustRegistry,
   registryProvenance?: TrustRegistryProvenance,
 ): LifecycleResolution | undefined {
   const carried = commitment.lifecycleAttestations;
   if (!carried || carried.length === 0) return undefined;
   const targetPublicKey = commitment.signature?.publicKey;
-  return verifyLifecycleChain(carried, commitment.packageHash, commitment.signer?.identifier ?? '', {
+  const signerIdentifier = pkg ? signerIdentifierOf(pkg) : commitment.signer?.identifier;
+  return verifyLifecycleChain(carried, commitment.packageHash, signerIdentifier ?? '', {
     ...(targetPublicKey ? { targetPublicKey } : {}),
     ...(registry && registryProvenance === 'declared-url' ? { registry, registryProvenance } : {}),
   });
@@ -1138,7 +1141,7 @@ export async function verifyResolved(resolved: ResolvedInput): Promise<{ input: 
   const result = await runVerify(
     input,
     resolved.registry,
-    resolveCarriedLifecycle(resolved.commitment, resolved.registry, resolved.registryProvenance),
+    resolveCarriedLifecycle(resolved.commitment, resolved.pkg, resolved.registry, resolved.registryProvenance),
     resolved.registryProvenance,
     { offline: resolved.fullyOffline },
   );

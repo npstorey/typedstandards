@@ -160,7 +160,7 @@ async function capturedPage(short: string) {
   try {
     const resolved = await resolveInput('bundle', raw);
     const vinput = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
-    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment), resolved.registryProvenance);
+    const result = await runVerify(vinput, resolved.registry, resolveCarriedLifecycle(resolved.commitment, resolved.pkg), resolved.registryProvenance);
     const meta = registryMetaOf(resolved);
     return { result, rows: buildCheckRows(result, vinput, resolved.commitment, meta), verdict: rollupVerdict(result, meta) };
   } finally {
