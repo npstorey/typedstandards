@@ -43,8 +43,8 @@ import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { parseStrictJson, validateRegistry, type TrustRegistry } from '@typedstandards/verify-core';
-import { buildVerifyInput, checkSignalsOf, hasKeyDerivedSigner, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
+import { parseStrictJson, rejectingChecks, validateRegistry, type RejectingCheck, type TrustRegistry } from '@typedstandards/verify-core';
+import { buildVerifyInput, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
 import { isPublicHost, utcDay } from './lookup-count.ts';
 import {
   DECLARATION_PATH,
@@ -353,7 +353,7 @@ function optionalString(v: unknown): string | null {
 }
 
 /** The checks rule 3 reads elsewhere: #5 (the key), #7 and #8 (rule 5) and #10's status (rule 6). */
-const READ_BY_OWN_RULE = new Set(['5', '7', '8']);
+const READ_BY_OWN_RULE: ReadonlySet<RejectingCheck['check']> = new Set(['#5', '#7', '#8']);
 
 /** Check one origin that passed the entry rule and rule 1. */
 export async function checkDeclaration(origin: string, fetchText: FetchText): Promise<Outcome> {
@@ -418,13 +418,7 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
     const input = buildVerifyInput(commitment, pkg, { offline: true });
     const lifecycle = resolveCarriedLifecycle(commitment, pkg, registry, 'declared-url');
     result = await runVerify(input, registry, lifecycle, 'declared-url', { offline: true });
-    const signals = checkSignalsOf(
-      result,
-      { kind: 'fetched', url: registryUrl, available: true, provenance: 'declared-url' },
-      hasKeyDerivedSigner(pkg),
-      true,
-    );
-    rejected = signals.some((s) => s.signal.tier === 'alarm' && !READ_BY_OWN_RULE.has(s.num));
+    rejected = rejectingChecks(result).some((c) => !READ_BY_OWN_RULE.has(c.check));
   } catch {
     return { kind: 'failed', refusal: refuse('refuse-signature') };
   }

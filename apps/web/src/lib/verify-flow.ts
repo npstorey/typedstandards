@@ -36,6 +36,7 @@ import {
   parseInclusionProof,
   isKeyDerivedIdentifier,
   parseStrictJson,
+  rejectingChecks,
   RepeatedMemberNameError,
   type CarriedInclusionProof,
   type VerifyInput,
@@ -2035,19 +2036,18 @@ export interface Verdict {
  * A check that is not green — attention or alarm tier (see `checkSignalsOf`) —
  * withholds every unqualified headline: "Verified", "Commitment verified — content
  * private" and the self-certified reading alike. The caveated headline names the
- * checks (#86). The alarm set below alone decides "Verification failed"; an
- * alarm-tier row outside it reads caveated — a timestamp token with no reason, or
- * present but not evaluated (#94, #104).
+ * checks (#86). verify-core's `rejectingChecks`, the table of specification §9.1.1,
+ * alone decides "Verification failed"; an alarm-tier row outside it reads caveated —
+ * a timestamp token with no reason, or present but not evaluated (#94, #104).
  *
- * The alarm set reads reasons, not only verdicts (sprint #98):
+ * The table reads reasons, not only verdicts (sprint #98):
  *   - #7: a timestamp token that does not verify for this package fails it; one whose
  *     only fault is an authority this verifier does not pin, intermediates it lacks
- *     or an algorithm it does not check caveats (`classifyTimestamp`, #94 D1).
+ *     or an algorithm it does not check caveats (#94 D1).
  *   - #8: a log proof that does not hold for this package fails it; an incomplete one,
  *     a log this verifier does not pin or cannot reach caveats (`rekorCheck`).
  *   - #9: a referenced file fetched and not matching, or a malformed reference,
- *     fails; one that could not be fetched caveats, as #4 reads the same fact
- *     (`blobRefsOnlyUnfetched`, #89 D2).
+ *     fails; one that could not be fetched caveats, as #4 reads the same fact (#89 D2).
  *   - #6: an envelope kid that differs from `metadata.signingKeyId` fails (#88).
  *   - #10: a carried lifecycle event that names this record and does not hash to its id,
  *     or whose signature does not verify, fails; one naming another record caveats.
@@ -2066,28 +2066,11 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
   const named = allGreen ? '' : ` Not affirmed: ${notGreen.map((c) => `#${c.num} ${c.name}`).join(', ')}.`;
 
   const alarm =
-    integrity.status === 'altered' || // bytes present + hash mismatch — real tampering
-    result.signatureValid === false ||
-    result.contentHash?.status === 'content_hash_mismatch' ||
-    // A referenced file that could not be fetched is an availability problem (#89).
-    (result.blobRefsVerified === false && !blobRefsOnlyUnfetched(result.blobRefs ?? [])) ||
-    // A timestamp token that does not verify for this package (#94).
-    classifyTimestamp(result.hasTimestamp, result.rfc3161) === 'fails' ||
-    // A transparency-log proof that does not hold for this package (§9.2 check #8).
-    result.rekorCheck.status === 'failed' ||
-    // A carried lifecycle event that names this record and does not hold (§9.2 check #10).
-    (result.lifecycle?.failedAttestations?.length ?? 0) > 0 ||
-    // A capture method outside the profile's vocabulary (§9.2 check #15).
-    result.captureMethodVocab?.status === 'captureMethod_unknown' ||
-    // The envelope kid is not the one the package signs (#88).
-    result.signingKeyIdConsistency?.status === 'signingKeyId_mismatch' ||
-    result.signerIdentity?.status === 'signer_identity_mismatch' ||
-    // Hub ADR-0030 §3: the identifier does not name the key that signed — fatal.
-    result.signerIdentity?.status === 'key_derived_mismatch' ||
-    result.keyTrust?.status === 'revoked' ||
-    result.keyTrust?.status === 'deprecated_invalid' ||
-    result.keyTrust?.status === 'unknown_status' ||
-    result.keyTrust?.status === 'unknown_key';
+    // A record with no signature is rejected too, under a headline of its own below.
+    rejectingChecks(result).some((c) => c.status !== 'no_signature') ||
+    // A failed reference with no reason reads as a mismatch (#89). verify-core gives a
+    // reason with every one, so this reads a result built elsewhere.
+    result.blobRefs.some((r) => !r.ok && r.reason === undefined);
 
   if (alarm) {
     return {

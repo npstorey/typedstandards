@@ -533,7 +533,8 @@ export type TimestampFailureClass = 'fails' | 'caveats';
  *
  * The `satisfies` clause makes a reason verify-core adds a compile error here, and
  * `timestamp-classification.test.ts` fails on one at run time, read from verify-core's
- * `RFC3161_FAIL_REASONS`.
+ * `RFC3161_FAIL_REASONS`. It also holds each class to the status verify-core's
+ * `RFC3161_REASON_STATUS` gives the reason, which decides the headline.
  */
 export const TIMESTAMP_FAILURE_CLASS = {
   parse_error: 'fails',
