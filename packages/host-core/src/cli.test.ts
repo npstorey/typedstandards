@@ -62,6 +62,42 @@ test('bin: check passes on a fresh build and fails on a changed, missing or unli
   }
 });
 
+test('bin: build names each file at its paths that it did not write, deletes none, and exits 0', () => {
+  const dir = scratch();
+  try {
+    const path = join(dir, 'site', 'host.json');
+    const out = join(dir, 'served');
+    const build = () => host(['build', '--manifest', path, '--out', out]);
+    const first = build();
+    assert.equal(first.code, 0, first.err);
+    assert.equal(first.out.split('\n').length, 2, 'one line when nothing is left over');
+
+    const manifest = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, registry: null }));
+    mkdirSync(join(out, 'bundles', 'old'), { recursive: true });
+    writeFileSync(join(out, 'bundles', 'old', 'x.bundle.json'), '{}\n');
+    writeFileSync(join(out, 'index.html'), 'the host\'s own page\n');
+    const before = [...loadDir(out).keys()].sort();
+    const r = build();
+    assert.equal(r.code, 0, r.err);
+    assert.equal(
+      r.out,
+      [
+        `build: wrote 52 bundles, records.json to ${out}`,
+        '  LEFT  .well-known/typed-publisher.json: not written by this build and not deleted; host.json serves no registry',
+        '  LEFT  bundles/old/x.bundle.json: not written by this build and not deleted; host.json lists no such record',
+        '',
+      ].join('\n'),
+    );
+    assert.deepEqual([...loadDir(out).keys()].sort(), before, 'nothing is deleted');
+    const check = host(['check', '--manifest', path, '--out', out]);
+    assert.equal(check.code, 1, 'check fails on the same two files');
+    assert.equal(check.out.match(/FAIL {2}/g)?.length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('check compares whole files: a served file cut short or emptied differs from a fresh build', () => {
   const built = loadDir(EXPECTED);
   const path = 'bundles/core.bundle.json';

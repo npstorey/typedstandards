@@ -1,19 +1,22 @@
 // The alarm table of G0 D3 (typedstandards#109): verify fails on the statuses
-// typedstandards.org's verifier reads as alarm, and the copied tables
-// still equal the site's, tier by tier.
+// that reject a record (verify-core's REJECTING_RESULTS), and the tables still equal
+// typedstandards.org's, tier by tier.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import {
+  REJECTING_RESULTS,
   REKOR_REASON_STATUS,
   RFC3161_FAIL_REASONS,
+  rejectingChecks,
+  verifyLifecycleChain,
   type RekorCheck,
   type RekorCheckReason,
   type Rfc3161VerifyResult,
   type VerifyResult,
 } from '@typedstandards/verify-core';
-import { REKOR_INCLUDED_TIER, SITE_TABLES, TIMESTAMP_REASON_TIERS, readingsOf, type Tier } from './readings.ts';
+import { REKOR_INCLUDED_TIER, SITE_TABLES, TIMESTAMP_REASON_TIERS, readingsOf, type CarriedNode, type Tier } from './readings.ts';
 
 // Read at run time by path, so the site's source stays out of this package's
 // type-check program.
@@ -185,4 +188,56 @@ test('check #8: a proof that verifies offline reads REKOR_INCLUDED_TIER; one tha
   ]);
   // Nothing carried, no reading.
   assert.deepEqual(reading(clean(), '#8'), []);
+});
+
+// verify-core's `rejectingChecks` and this package's alarms are two readings of one
+// table (specification §9.1.1): over every status of every check they name the same checks.
+test('the readings that alarm and verify-core\'s rejecting checks name the same checks', () => {
+  const hash = 'a'.repeat(64);
+  const blob = (reason: string) => ({ field: 'output', ref: 'r', url: 'u', size: 1, contentType: 't', ok: false, reason });
+  const changes: Record<string, (status: string) => object> = {
+    '#1': (status) => ({ envelopeIntegrity: { status } }),
+    '#2': (status) => {
+      if (status === 'verified') return {};
+      return status === 'no_signature' ? { signatureValid: null } : { signatureValid: false, signatureFailReason: status };
+    },
+    '#3': (status) => ({ contentCanonicalization: { status } }),
+    '#4': (status) => ({ contentHash: { status } }),
+    '#5': (status) => ({ keyTrust: { status } }),
+    '#6': (status) => ({ signingKeyIdConsistency: { status } }),
+    '#8': (status) => ({ rekorCheck: { status } }),
+    '#9': (status) => ({ blobRefs: [status === 'ok' ? { ...blob(status), ok: true, reason: undefined } : blob(status)] }),
+    '#12': (status) => ({ typeResolution: { status } }),
+    '#14': (status) => ({ signerIdentity: { status } }),
+    '#15': (status) => ({ captureMethodVocab: { status } }),
+    '#16': (status) => ({ contentProfile: { status } }),
+    '#17': (status) => ({ systemPrompt: { status } }),
+  };
+  const cases: Array<[string, VerifyResult, CarriedNode[]]> = [];
+  for (const [check, change] of Object.entries(changes)) {
+    for (const status of Object.keys(REJECTING_RESULTS[check as keyof typeof REJECTING_RESULTS])) {
+      cases.push([`${check} ${status}`, { ...clean(), ...change(status) } as VerifyResult, []]);
+    }
+  }
+  for (const reason of [...RFC3161_FAIL_REASONS, undefined]) {
+    cases.push([`#7 ${reason}`, { ...clean(), hasTimestamp: true, rfc3161: { verified: false, reason } } as VerifyResult, []]);
+  }
+  const node = { type: 'attestation/withdraws/v1', targetNodeId: hash };
+  const entries: Array<[string, CarriedNode]> = [
+    ['#10 another nodeId, unsigned', { node, nodeId: 'b'.repeat(64) }],
+    ['#10 a malformed signature', { node, nodeId: 'b'.repeat(64), signature: { signature: 'x', publicKey: 'y' } }],
+    ['#10 another record', { node: { ...node, targetNodeId: 'c'.repeat(64) }, nodeId: 'b'.repeat(64) }],
+  ];
+  for (const [name, entry] of entries) {
+    const lifecycle = verifyLifecycleChain([entry as Parameters<typeof verifyLifecycleChain>[0][number]], hash, null);
+    cases.push([name, { ...clean(), lifecycle }, [entry]]);
+  }
+  let rejected = 0;
+  for (const [name, result, carried] of cases) {
+    const ours = [...new Set(readingsOf(result, carried, hash).filter((x) => x.tier === 'alarm').map((x) => x.check))];
+    const theirs = [...new Set(rejectingChecks(result).map((x) => x.check))];
+    assert.deepEqual(ours, theirs, name);
+    rejected += theirs.length;
+  }
+  assert.ok(rejected >= 25, `${rejected} cases reject: the instrument saw too little`);
 });

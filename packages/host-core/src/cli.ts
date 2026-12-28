@@ -3,7 +3,7 @@
 // not part of the library's exports.
 
 import { buildHost } from './build.ts';
-import { checkServed } from './check.ts';
+import { checkServed, leftovers } from './check.ts';
 import type { Io, ParseArgs } from './io.ts';
 import { HostError, parseJsonFile, serialize, type FileMap } from './json.ts';
 import { linksFor, type BadgeTheme } from './links.ts';
@@ -105,6 +105,10 @@ async function build(values: Values, io: Io): Promise<number> {
   io.stdout(
     `build: wrote ${bundles} bundle${bundles === 1 ? '' : 's'}, ${built.registry ? `${REGISTRY_PATH} and ` : ''}${INDEX_PATH} to ${paths.out}\n`,
   );
+  // `build` deletes nothing; `check` fails on each of these.
+  for (const { path, why } of leftovers(built.files, readServed(paths.out, io))) {
+    io.stdout(`  LEFT  ${path}: not written by this build and not deleted; ${why}\n`);
+  }
   return EXIT.ok;
 }
 

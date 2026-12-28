@@ -226,3 +226,21 @@ test('a publisher\'s revision with no successor reads attention too', async () =
   assert.deepEqual(p.tenSignals.map((c) => c.signal.tier), ['normal', 'attention']);
   assert.match(p.tenSignals[1].signal.detail ?? '', /lacks successorNodeId, which the standard requires of a revision/);
 });
+
+test('the lifecycle row says what the status is derived from: a counting event, or none', async () => {
+  const derivedFrom = async (events: Event[]) => {
+    const { rows, result } = await page(commitmentWith(events));
+    return [result.lifecycle.status, rows.find((r) => r.num === '10')?.math.find((l) => l.label === 'Derived from')?.value];
+  };
+  const NONE = 'No carried event counts toward the status';
+  const SIGNED = 'Lifecycle confirmed from signed transitions';
+  assert.deepEqual(await derivedFrom([WITHDRAWAL]), ['withdrawn', SIGNED]);
+  assert.deepEqual(await derivedFrom([WITHDRAWAL, WITHDRAWAL_NO_REASON]), ['withdrawn', SIGNED]);
+  assert.deepEqual(await derivedFrom([WITHDRAWAL_NO_REASON]), ['active', NONE], 'an event that lacks a field');
+  assert.deepEqual(await derivedFrom([{ type: 'attestation/revises/v1', payload: { successorNodeId: 'e'.repeat(64) } }]), ['active', NONE], 'a revision');
+  assert.deepEqual(
+    await derivedFrom([{ type: 'attestation/reinstates/v1', payload: { reason: 'a stated reason', priorWithdrawalNodeId: 'e'.repeat(64) } }]),
+    ['active', NONE],
+    'a reinstatement that lifts nothing',
+  );
+});

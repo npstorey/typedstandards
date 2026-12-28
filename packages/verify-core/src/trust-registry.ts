@@ -118,17 +118,41 @@ function byRestriction(a: TrustRegistryKey, b: TrustRegistryKey): number {
 }
 
 /**
+ * A trust registry in which a key cannot be looked up: it is not an object with a list of
+ * `keys`, or an entry of the list is null or undefined. `validateRegistry` returns
+ * `undefined` for such a document, so a caller that passes what it returns never meets
+ * this error.
+ */
+export class MalformedRegistryError extends Error {
+  constructor(what: string) {
+    super(`the trust registry ${what}, so no key can be looked up in it; pass what validateRegistry returns for the parsed document`);
+    this.name = 'MalformedRegistryError';
+  }
+}
+
+/** The registry's entries, or a `MalformedRegistryError`. */
+function entriesOf(registry: TrustRegistry): TrustRegistryKey[] {
+  const keys: unknown = (registry as TrustRegistry | null | undefined)?.keys;
+  if (!Array.isArray(keys)) throw new MalformedRegistryError('has no list of keys');
+  const at = keys.findIndex((k) => k === null || k === undefined);
+  if (at !== -1) throw new MalformedRegistryError(`has no entry at keys[${at}]`);
+  return keys as TrustRegistryKey[];
+}
+
+/**
  * The entries that decide the envelope's key (spec §8.3.3, Lookup): of those that list
  * it, the most restrictive, and every entry equally so. An entry lists the key when its
  * `kid` is the envelope's, character for character, and its `publicKey` decodes to the
  * same bytes. With no `kid`, the key alone is looked up. Empty when none lists it.
+ * Throws `MalformedRegistryError` for a registry with no list of keys, or with an entry
+ * that is null or undefined, as does every function here that looks a key up in one.
  */
 export function decidingEntries(
   registry: TrustRegistry,
   publicKey: string,
   kid: string | undefined,
 ): TrustRegistryKey[] {
-  const listed = registry.keys.filter((k) => (kid === undefined || k.kid === kid) && samePublicKey(k.publicKey, publicKey));
+  const listed = entriesOf(registry).filter((k) => (kid === undefined || k.kid === kid) && samePublicKey(k.publicKey, publicKey));
   const first = [...listed].sort(byRestriction)[0];
   return first ? listed.filter((k) => byRestriction(k, first) === 0) : [];
 }

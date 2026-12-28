@@ -533,7 +533,8 @@ export type TimestampFailureClass = 'fails' | 'caveats';
  *
  * The `satisfies` clause makes a reason verify-core adds a compile error here, and
  * `timestamp-classification.test.ts` fails on one at run time, read from verify-core's
- * `RFC3161_FAIL_REASONS`.
+ * `RFC3161_FAIL_REASONS`. It also holds each class to the status verify-core's
+ * `RFC3161_REASON_STATUS` gives the reason, which decides the headline.
  */
 export const TIMESTAMP_FAILURE_CLASS = {
   parse_error: 'fails',
@@ -777,6 +778,13 @@ export const LIFECYCLE_SOURCE_SIGNALS: Record<LifecycleSource, TrustSignalDescri
   },
 };
 
+/** `attestation-chain`, when no event in the chain counts toward the status. */
+export const LIFECYCLE_SOURCE_NO_COUNTING_EVENT: TrustSignalDescriptor = {
+  tier: 'normal',
+  label: 'No carried event counts toward the status',
+  detail: 'Lifecycle events are carried with this record, and none of them is one that changes its status.',
+};
+
 // #10 per-attestation signals. Integrity of a lifecycle event (signature,
 // node-id) alarms when false — a forged or altered transition. The signer-match,
 // timestamp, and Rekor checks are NOT failures when false: a non-signer-matched
@@ -816,6 +824,12 @@ export const LIFECYCLE_ATTESTATION_OTHER_RECORD: TrustSignalDescriptor = {
   tier: 'attention',
   label: 'Lifecycle event names another record',
   detail: 'A lifecycle event carried with this record names a different record, so it was set aside and does not change the status.',
+};
+/** A carried entry with no attestation in it names no record, so it is set aside. */
+export const LIFECYCLE_ENTRY_WITHOUT_EVENT: TrustSignalDescriptor = {
+  tier: 'attention',
+  label: 'Lifecycle entry carries no event',
+  detail: 'An entry in the lifecycle events carried with this record holds no event, so it was set aside and does not change the status.',
 };
 /** A reinstatement lifts only the withdrawal it names (spec §8.10.1). */
 export const LIFECYCLE_REINSTATEMENT_UNMATCHED: TrustSignalDescriptor = {

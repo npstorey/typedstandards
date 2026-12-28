@@ -28,6 +28,7 @@
 import {
   verifyRecord,
   validateRegistry,
+  MalformedRegistryError,
   evaluateSignature,
   verifyLifecycleChain,
   evaluateKeyTrust,
@@ -36,6 +37,7 @@ import {
   parseInclusionProof,
   isKeyDerivedIdentifier,
   parseStrictJson,
+  rejectingChecks,
   RepeatedMemberNameError,
   type CarriedInclusionProof,
   type VerifyInput,
@@ -83,10 +85,12 @@ import {
   SIGNER_IDENTITY_SUPPLIED_REGISTRY,
   LIFECYCLE_STATE_SIGNALS,
   LIFECYCLE_SOURCE_SIGNALS,
+  LIFECYCLE_SOURCE_NO_COUNTING_EVENT,
   ATTESTATION_AUTHORIZATION_SIGNALS,
   LIFECYCLE_ATTESTATION_MISSING_FIELD_SIGNALS,
   LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS,
   LIFECYCLE_ATTESTATION_OTHER_RECORD,
+  LIFECYCLE_ENTRY_WITHOUT_EVENT,
   LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS,
   LIFECYCLE_REINSTATEMENT_UNMATCHED,
 } from './trust-signal.ts';
@@ -202,7 +206,8 @@ export class VerifyFlowError extends Error {}
 
 /** A record's file refused before check #1 for what its text is. It stops the
  *  verification: it is not content that could not be fetched (check #1
- *  `unavailable`), and no other commitment address is tried past it. */
+ *  `unavailable`), and no other commitment address is tried past it. A key document is
+ *  read by the same rules; one they refuse is not used, and the run goes on. */
 export class RefusedRecordTextError extends VerifyFlowError {}
 
 /** A record's file whose bytes are not UTF-8 text (specification §8.2). `source` is
@@ -240,7 +245,7 @@ export class NotIJsonError extends RefusedRecordTextError {
   }
 }
 
-/** Parse a commitment's or a package's text strictly; a repeated member name is a
+/** Parse a commitment's, a package's or a key document's text strictly; a repeated member name is a
  *  `NotIJsonError` naming `source`. Any other text parses as `JSON.parse` parses it,
  *  and one that is not JSON throws what `JSON.parse` throws. */
 function parseRecordText(text: string, source: string): unknown {
@@ -252,10 +257,10 @@ function parseRecordText(text: string, source: string): unknown {
   }
 }
 
-/** The text of a record's file, read as UTF-8 from its bytes: one byte order mark at
+/** The text of a record's file or a key document, read as UTF-8 from its bytes: one byte order mark at
  *  the very start is skipped, and bytes that are not UTF-8 are a `NotUtf8Error`
  *  naming `source`. */
-function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
+export function decodeRecordBytes(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>, source: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -264,8 +269,7 @@ function decodeRecordBytes(bytes: ArrayBuffer, source: string): string {
 }
 
 /** The text of an uploaded bundle, for `resolveInput`. A second byte order mark is
- *  not JSON; it is refused here because the page trims the text it is given, and
- *  `trim` removes one. */
+ *  not JSON; it is refused here so that the message names the file. */
 export async function readUploadedBundle(file: Pick<Blob, 'arrayBuffer'>): Promise<string> {
   const text = decodeRecordBytes(await file.arrayBuffer(), 'That file');
   if (text.startsWith('\ufeff')) throw new VerifyFlowError('That file is not valid JSON.');
@@ -331,10 +335,9 @@ export interface ResolvedInput {
   fullyOffline: boolean;
 }
 
-/** GET a JSON document. `strict` names what a commitment or package read is, and
- *  reads its bytes with `decodeRecordBytes` and `parseRecordText`; the trust-registry
- *  reads pass none and keep `Response.json()`. */
-async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' | 'package'): Promise<unknown> {
+/** GET a JSON document, its bytes read with `decodeRecordBytes` and `parseRecordText`.
+ *  `what` is how a refusal names it. */
+async function getJson(url: string, signal: AbortSignal | undefined, what: 'commitment' | 'package' | 'trust registry'): Promise<unknown> {
   let res: Awaited<ReturnType<typeof fetch>>;
   try {
     // Plain GET, no custom headers (see the module header re: CORS — preflight and,
@@ -364,11 +367,8 @@ async function getJson(url: string, signal?: AbortSignal, strict?: 'commitment' 
   // body decides (#140).
   if (!ct.includes('json') && !/^text\/plain\s*(;|$)/i.test(ct)) throw notJson();
   try {
-    if (strict) {
-      const source = `The ${strict} at ${shortUrl(url)}`;
-      return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
-    }
-    return await res.json();
+    const source = `The ${what} at ${shortUrl(url)}`;
+    return parseRecordText(decodeRecordBytes(await res.arrayBuffer(), source), source);
   } catch (err) {
     if (err instanceof SyntaxError) throw notJson();
     throw err;
@@ -764,23 +764,24 @@ export async function resolveCommitment(
   signal?: AbortSignal,
   opts: ResolveOptions = {},
 ): Promise<{ commitment: Commitment; url?: string }> {
-  const s = raw.trim();
   if (mode === 'bundle') {
     let parsed: unknown;
     try {
-      parsed = parseRecordText(s, 'That bundle');
+      // Read as given: JSON allows space, tab, LF and CR around the text, and no more.
+      parsed = parseRecordText(raw, 'That bundle');
     } catch (err) {
       if (err instanceof NotIJsonError) throw err;
       throw new VerifyFlowError('That bundle is not valid JSON.');
     }
     const commitment = parsed as Commitment;
-    if (!commitment || typeof commitment !== 'object' || !commitment.packageHash) {
+    if (!namesPackageHash(commitment)) {
       throw new VerifyFlowError(
         'That JSON is not a commitment bundle (it has no `packageHash`). Paste a §9.2.1 commitment sidecar — for example, what a publisher’s `/api/records/<id>/commitment` endpoint returns (the prior-era `/api/evidence/` path is still accepted).',
       );
     }
     return { commitment };
   }
+  const s = raw.trim();
   // `host` reaches BOTH branches: a bare identifier carries no origin, and a
   // package-blob URL's origin is storage rather than a publisher (see
   // deriveCommitmentUrlCandidates), so each resolves against it.
@@ -794,7 +795,7 @@ export async function resolveCommitment(
   for (const url of candidates) {
     try {
       const commitment = (await getJson(url, signal, 'commitment')) as Commitment;
-      if (!commitment?.packageHash) {
+      if (!namesPackageHash(commitment)) {
         throw new VerifyFlowError(
           `${shortUrl(url)} did not return a commitment (no \`packageHash\`).`,
         );
@@ -813,6 +814,13 @@ export async function resolveCommitment(
   throw lastError;
 }
 
+/** Whether `view` states a `packageHash`. An empty one is stated: no package has it, so
+ *  the run reports the record altered. */
+function namesPackageHash(view: Commitment | null | undefined): boolean {
+  const hash: unknown = view?.packageHash;
+  return hash !== undefined && hash !== null;
+}
+
 /** A resolution step, emitted as each piece is obtained (drives the live UI). */
 export interface ResolveStep {
   /** `bundle-directory` is the directory a record carries, which is never used. */
@@ -821,8 +829,8 @@ export interface ResolveStep {
   kind: SourceKind;
   url?: string;
   /** `done` (default) → the step retrieved/read its piece (rendered with a ✓).
-   *  `skipped` → the step intentionally retrieved NOTHING: the package content was
-   *  private (no location to fetch) or its location couldn't be reached. A ✓ would
+   *  `skipped` → the step left nothing to use: the package content was private (no
+   *  location to fetch), or a location couldn't be reached or read. A ✓ would
    *  misrepresent that, so the UI renders a neutral marker instead. */
   state?: 'done' | 'skipped';
 }
@@ -900,33 +908,29 @@ export async function resolveInput(
   // carried copy is not read (#93): only the declared registry can confirm the key,
   // and it can also disavow it. The carried copy is read in bundle mode, which stays
   // offline; online when no https: registry is declared; and online when the
-  // declared one cannot be fetched or is not valid. It can then only lower.
+  // declared one cannot be fetched or read. It can then only lower. With none carried,
+  // a declared one that cannot be fetched or read leaves no registry, and the run goes on.
   const registryUrl = commitment.trustRegistryUrl ?? commitment.trustRegistryUrlLegacy;
   const carriesRegistry = commitment.trustRegistry !== undefined;
   let registry: TrustRegistry | undefined;
   let registrySource: { kind: SourceKind; url?: string };
-  let declaredRegistryUnreachable = false;
+  let declaredUnused: string | undefined;
   if (carriesRegistry && (mode === 'bundle' || !isHttpsUrl(registryUrl))) {
     registry = validateRegistry(commitment.trustRegistry);
     registrySource = { kind: 'inline' };
-  } else if (carriesRegistry && registryUrl) {
-    let declared: TrustRegistry | undefined;
+  } else if (registryUrl) {
     try {
-      declared = validateRegistry(await getJson(registryUrl, signal));
+      registry = validateRegistry(await getJson(registryUrl, signal, 'trust registry'));
+      if (!registry) declaredUnused = 'could not be read';
     } catch (err) {
       if (signal?.aborted) throw err;
+      declaredUnused = err instanceof RefusedRecordTextError ? 'could not be read' : 'could not be fetched';
     }
-    if (declared) {
-      registry = declared;
-      registrySource = { kind: 'fetched', url: registryUrl };
-    } else {
+    registrySource = { kind: 'fetched', url: registryUrl };
+    if (declaredUnused && carriesRegistry) {
       registry = validateRegistry(commitment.trustRegistry);
       registrySource = { kind: 'inline' };
-      declaredRegistryUnreachable = true;
     }
-  } else if (registryUrl) {
-    registry = validateRegistry(await getJson(registryUrl, signal));
-    registrySource = { kind: 'fetched', url: registryUrl };
   } else {
     registry = undefined;
     registrySource = { kind: 'fetched' };
@@ -935,29 +939,30 @@ export async function resolveInput(
   // The step says where the registry came from, for every signer (hub ADR-0030 §10;
   // #78): none declared; a bundle registry that is not valid; or a registry URL that
   // is not https:, which counts as carried in the bundle; or a declared registry that
-  // could not be fetched, so the carried one was read (#93).
+  // could not be fetched or read, so the carried one was read (#93), or none was.
   const registryStep: ResolveStep =
     registrySource.kind === 'inline'
       ? registry === undefined
         ? { key: 'registry', label: 'Trust registry in bundle is not valid — not used', kind: 'inline', state: 'skipped' }
-        : declaredRegistryUnreachable
+        : declaredUnused
           ? {
               key: 'registry',
-              label:
-                'The declared trust registry could not be fetched — read the one in the record, which can lower key trust, never raise it',
+              label: `The declared trust registry ${declaredUnused} — read the one in the record, which can lower key trust, never raise it`,
               kind: 'inline',
             }
           : { key: 'registry', label: 'Read trust registry from bundle', kind: 'inline' }
       : !registrySource.url
         ? { key: 'registry', label: 'No trust registry declared — none fetched', kind: 'fetched', state: 'skipped' }
-        : isHttpsUrl(registrySource.url)
-          ? { key: 'registry', label: 'Fetched publisher trust registry', kind: 'fetched', url: registrySource.url }
-          : {
-              key: 'registry',
-              label: 'Read trust registry from a URL that is not https: — it can lower key trust, never raise it',
-              kind: 'fetched',
-              url: registrySource.url,
-            };
+        : declaredUnused
+          ? registryNotUsed(`The declared trust registry ${declaredUnused}`, registrySource)
+          : isHttpsUrl(registrySource.url)
+            ? { key: 'registry', label: 'Fetched publisher trust registry', kind: 'fetched', url: registrySource.url }
+            : {
+                key: 'registry',
+                label: 'Read trust registry from a URL that is not https: — it can lower key trust, never raise it',
+                kind: 'fetched',
+                url: registrySource.url,
+              };
   onStep?.(registryStep);
 
   // Host directory (Phase D recognition dimension). It is the verifier's curator
@@ -1009,6 +1014,17 @@ export async function resolveInput(
     },
     ...(registryProvenance ? { registryProvenance } : {}),
     fullyOffline,
+  };
+}
+
+/** The registry step of a run that goes on with no registry; `why` says what happened. */
+function registryNotUsed(why: string, source: { kind: SourceKind; url?: string }): ResolveStep {
+  return {
+    key: 'registry',
+    label: `${why} — the signing key was not checked against one`,
+    kind: source.kind,
+    ...(source.url ? { url: source.url } : {}),
+    state: 'skipped',
   };
 }
 
@@ -1178,9 +1194,23 @@ export function runVerify(
  * Rekor parity is dropped (see `buildVerifyInput`), and verify-core sends no request
  * at all (#105); hosted/URL verification is unaffected. #10 is resolved from the
  * carried signed attestation chain when there is one (#119 P3), and at STATE depth
- * otherwise.
+ * otherwise. A registry verify-core cannot look a key up in is set aside: `onStep` says
+ * so, and the run goes on with none.
  */
-export async function verifyResolved(resolved: ResolvedInput): Promise<{ input: VerifyInput; result: VerifyResult }> {
+export async function verifyResolved(
+  resolved: ResolvedInput,
+  onStep?: (step: ResolveStep) => void,
+): Promise<{ input: VerifyInput; result: VerifyResult }> {
+  try {
+    return await verifyAgainst(resolved);
+  } catch (err) {
+    if (!(err instanceof MalformedRegistryError)) throw err;
+    onStep?.(registryNotUsed('The trust registry could not be read', resolved.sources.registry));
+    return verifyAgainst({ ...resolved, registry: undefined, registryProvenance: undefined });
+  }
+}
+
+async function verifyAgainst(resolved: ResolvedInput): Promise<{ input: VerifyInput; result: VerifyResult }> {
   const input = buildVerifyInput(resolved.commitment, resolved.pkg, { offline: resolved.fullyOffline });
   const result = await runVerify(
     input,
@@ -1365,10 +1395,12 @@ export async function recheckKeyTrustLive(
       'This record’s trust-registry URL is not https:, so it cannot confirm key trust against the publisher’s domain.',
     );
   }
-  const liveRegistry = validateRegistry(await getJson(url, signal));
-  if (!liveRegistry) {
-    throw new VerifyFlowError(`The live registry at ${shortUrl(url)} is not a valid trust registry.`);
-  }
+  const notValid = `The live registry at ${shortUrl(url)} is not a valid trust registry.`;
+  const document = await getJson(url, signal, 'trust registry').catch((err: unknown) => {
+    throw err instanceof RefusedRecordTextError ? new VerifyFlowError(notValid) : err;
+  });
+  const liveRegistry = validateRegistry(document);
+  if (!liveRegistry) throw new VerifyFlowError(notValid);
   const directory = await fetchHostDirectory(globalThis.fetch, HOST_DIRECTORY_PATH, signal);
   if (directory === 'unavailable') {
     throw new VerifyFlowError('The typedstandards.org publisher directory could not be loaded.');
@@ -1592,6 +1624,7 @@ export function checkSignalsOf(
   if (failed.some((f) => f.signatureValid === null)) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS.null);
   if (result.lifecycle.unmatchedReinstatements) add('10', 'Lifecycle', LIFECYCLE_REINSTATEMENT_UNMATCHED);
   if (result.lifecycle.otherRecordAttestations) add('10', 'Lifecycle', LIFECYCLE_ATTESTATION_OTHER_RECORD);
+  if (result.lifecycle.entriesWithoutNode) add('10', 'Lifecycle', LIFECYCLE_ENTRY_WITHOUT_EVENT);
   if (result.typeResolution) add('12', 'Node type', TYPE_RESOLUTION_SIGNALS[result.typeResolution.status]);
   // #14: a match against a registry the record supplied establishes nothing (#78); a
   // mismatch against it still alarms.
@@ -1913,7 +1946,10 @@ export function buildCheckRows(
   // (listed under the fields they lack).
   {
     const life = result.lifecycle;
-    const source = LIFECYCLE_SOURCE_SIGNALS[life.source];
+    // Every event that counts toward the status leaves its time on the resolution.
+    const counted = [life.withdrawnAt, life.reinstatedAt, life.supersededAt].some((t) => t !== undefined);
+    const source =
+      life.source === 'attestation-chain' && !counted ? LIFECYCLE_SOURCE_NO_COUNTING_EVENT : LIFECYCLE_SOURCE_SIGNALS[life.source];
     const math: MathLine[] = [
       { label: 'State', value: life.status },
       { label: 'Derived from', value: source.label },
@@ -1934,6 +1970,8 @@ export function buildCheckRows(
     }
     for (const id of life.unmatchedReinstatements ?? []) event('Reinstatement set aside', id);
     for (const o of life.otherRecordAttestations ?? []) event('Names another record', o.nodeId);
+    const empty = life.entriesWithoutNode;
+    if (empty) math.push({ label: 'Carries no event', value: `${empty} ${empty === 1 ? 'entry' : 'entries'}` });
     rows.push(checkRow('10', math));
   }
 
@@ -2035,19 +2073,18 @@ export interface Verdict {
  * A check that is not green — attention or alarm tier (see `checkSignalsOf`) —
  * withholds every unqualified headline: "Verified", "Commitment verified — content
  * private" and the self-certified reading alike. The caveated headline names the
- * checks (#86). The alarm set below alone decides "Verification failed"; an
- * alarm-tier row outside it reads caveated — a timestamp token with no reason, or
- * present but not evaluated (#94, #104).
+ * checks (#86). verify-core's `rejectingChecks`, the table of specification §9.1.1,
+ * alone decides "Verification failed"; an alarm-tier row outside it reads caveated —
+ * a timestamp token with no reason, or present but not evaluated (#94, #104).
  *
- * The alarm set reads reasons, not only verdicts (sprint #98):
+ * The table reads reasons, not only verdicts (sprint #98):
  *   - #7: a timestamp token that does not verify for this package fails it; one whose
  *     only fault is an authority this verifier does not pin, intermediates it lacks
- *     or an algorithm it does not check caveats (`classifyTimestamp`, #94 D1).
+ *     or an algorithm it does not check caveats (#94 D1).
  *   - #8: a log proof that does not hold for this package fails it; an incomplete one,
  *     a log this verifier does not pin or cannot reach caveats (`rekorCheck`).
  *   - #9: a referenced file fetched and not matching, or a malformed reference,
- *     fails; one that could not be fetched caveats, as #4 reads the same fact
- *     (`blobRefsOnlyUnfetched`, #89 D2).
+ *     fails; one that could not be fetched caveats, as #4 reads the same fact (#89 D2).
  *   - #6: an envelope kid that differs from `metadata.signingKeyId` fails (#88).
  *   - #10: a carried lifecycle event that names this record and does not hash to its id,
  *     or whose signature does not verify, fails; one naming another record caveats.
@@ -2066,28 +2103,11 @@ export function rollupVerdict(result: VerifyResult, registry: RegistryMeta = UNS
   const named = allGreen ? '' : ` Not affirmed: ${notGreen.map((c) => `#${c.num} ${c.name}`).join(', ')}.`;
 
   const alarm =
-    integrity.status === 'altered' || // bytes present + hash mismatch — real tampering
-    result.signatureValid === false ||
-    result.contentHash?.status === 'content_hash_mismatch' ||
-    // A referenced file that could not be fetched is an availability problem (#89).
-    (result.blobRefsVerified === false && !blobRefsOnlyUnfetched(result.blobRefs ?? [])) ||
-    // A timestamp token that does not verify for this package (#94).
-    classifyTimestamp(result.hasTimestamp, result.rfc3161) === 'fails' ||
-    // A transparency-log proof that does not hold for this package (§9.2 check #8).
-    result.rekorCheck.status === 'failed' ||
-    // A carried lifecycle event that names this record and does not hold (§9.2 check #10).
-    (result.lifecycle?.failedAttestations?.length ?? 0) > 0 ||
-    // A capture method outside the profile's vocabulary (§9.2 check #15).
-    result.captureMethodVocab?.status === 'captureMethod_unknown' ||
-    // The envelope kid is not the one the package signs (#88).
-    result.signingKeyIdConsistency?.status === 'signingKeyId_mismatch' ||
-    result.signerIdentity?.status === 'signer_identity_mismatch' ||
-    // Hub ADR-0030 §3: the identifier does not name the key that signed — fatal.
-    result.signerIdentity?.status === 'key_derived_mismatch' ||
-    result.keyTrust?.status === 'revoked' ||
-    result.keyTrust?.status === 'deprecated_invalid' ||
-    result.keyTrust?.status === 'unknown_status' ||
-    result.keyTrust?.status === 'unknown_key';
+    // A record with no signature is rejected too, under a headline of its own below.
+    rejectingChecks(result).some((c) => c.status !== 'no_signature') ||
+    // A failed reference with no reason reads as a mismatch (#89). verify-core gives a
+    // reason with every one, so this reads a result built elsewhere.
+    result.blobRefs.some((r) => !r.ok && r.reason === undefined);
 
   if (alarm) {
     return {

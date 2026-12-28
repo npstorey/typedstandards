@@ -441,6 +441,36 @@ test('item 14 and rule 2: the fetch follows no redirect, and is bounded in size 
   }
 });
 
+test('the fetch reads UTF-8 text, skips one byte order mark at its start, and refuses any other bytes', async () => {
+  const { checkEntry, fetchPublic } = await check();
+  const BOM = [0xef, 0xbb, 0xbf];
+  const text = [...Buffer.from('{"name":"é"}')];
+  const notUtf8 = Buffer.from([...Buffer.from('{"name":"'), 0xff, ...Buffer.from('"}')]);
+  const serve = (bytes: number[] | Buffer) => (res: import('node:http').ServerResponse) => res.writeHead(200).end(Buffer.from(bytes));
+  const server = await tlsServer({
+    '/ok.json': serve(text),
+    '/mark.json': serve([...BOM, ...text]),
+    '/two-marks.json': serve([...BOM, ...BOM, ...text]),
+    '/not-utf8.json': serve(notUtf8),
+    '/.well-known/typed-host.json': serve(notUtf8),
+  });
+  const opts = { resolve: async () => [{ address: '127.0.0.1', family: 4 }], isPublic: () => true, ca: server.cert };
+  const origin = `https://records.example.org:${server.port}`;
+  try {
+    assert.equal(await fetchPublic(`${origin}/ok.json`, opts), '{"name":"é"}');
+    assert.equal(await fetchPublic(`${origin}/mark.json`, opts), '{"name":"é"}');
+    assert.equal(await fetchPublic(`${origin}/two-marks.json`, opts), null);
+    assert.equal(await fetchPublic(`${origin}/not-utf8.json`, opts), null);
+    const { outcome } = await checkEntry(origin, (address: string) => fetchPublic(address, opts));
+    assert.deepEqual(outcome, {
+      kind: 'not-fetched',
+      refusal: { id: 'refuse-not-fetched', text: ruled('refuse-not-fetched', { 'declaration-address': `${origin}/.well-known/typed-host.json` }) },
+    });
+  } finally {
+    await server.close();
+  }
+});
+
 // --- The daily check ------------------------------------------------------------------
 
 const DAY = (d: string) => Date.parse(`${d}T04:17:00Z`);

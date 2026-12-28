@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as nodeSign } from 'node:crypto';
 import { deriveKeyDerivedIdentifier, recomputePackageHash } from '@typedstandards/verify-core';
-import { resolveInput, verifyResolved } from './verify-flow.ts';
+import { presentVerification, resolveInput, verifyResolved } from './verify-flow.ts';
 
 interface Party {
   signer: { bindingTier: string; identifier: string; displayName: string };
@@ -120,4 +120,25 @@ test('with no package at hand, no event counts for a record whose own signature 
       `the view names ${copy}`,
     );
   }
+});
+
+test('a carried entry with no attestation in it is set aside, counted and shown, and the others are read', async () => {
+  const [event] = (JSON.parse(bundle(PUBLISHER, undefined)) as { lifecycleAttestations: unknown[] }).lifecycleAttestations;
+  for (const [carried, status, count] of [
+    [[null], 'active', 1],
+    [[null, event, { node: null }], 'withdrawn', 2],
+  ] as Array<[unknown[], string, number]>) {
+    const resolved = await resolveInput('bundle', bundle(PUBLISHER, undefined, { lifecycleAttestations: carried }));
+    const { input, result } = await verifyResolved(resolved);
+    assert.equal(result.lifecycle.status, status);
+    assert.equal(result.lifecycle.entriesWithoutNode, count);
+    const { rows, verdict } = presentVerification(resolved, input, result);
+    const row = rows.find((r) => r.num === '10');
+    assert.equal(row?.signal.label, 'Lifecycle entry carries no event');
+    assert.equal(row?.signal.tier, 'attention');
+    assert.deepEqual(row?.math.filter((l) => l.label === 'Carries no event'), [{ label: 'Carries no event', value: count === 1 ? '1 entry' : `${count} entries` }]);
+    assert.notEqual(verdict.headline, 'Verification failed');
+  }
+  const { result } = await verifyResolved(await resolveInput('bundle', bundle(PUBLISHER, undefined)));
+  assert.equal(result.lifecycle.entriesWithoutNode, undefined);
 });

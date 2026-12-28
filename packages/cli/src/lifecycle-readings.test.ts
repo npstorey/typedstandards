@@ -27,8 +27,7 @@ const SUCCESSOR = 'e'.repeat(64);
 const KID = 'example:lifecycle-key';
 
 /** A lifecycle node of `type` on `target`, naming `signer`, signed by `seed`: the
- *  shape withdraw prints. Built by hand, since produce-core emits only withdraws
- *  and reinstates until P2. */
+ *  shape withdraw prints. Built by hand, not by produce-core. */
 function carriedNode(type: string, seed: Uint8Array, target: string, signer: SignerIdentity, payload: Record<string, unknown>): CarriedNode {
   const base: Record<string, unknown> = {
     metadata: { schemaVersion: '0.1.0', packageId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e', createdAt: '2026-09-26T12:00:00.000Z', signingKeyId: KID },

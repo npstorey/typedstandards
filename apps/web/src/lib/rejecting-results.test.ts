@@ -7,7 +7,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveInput, verifyResolved, presentVerification, type Presentation } from './verify-flow.ts';
+import { REJECTING_RESULTS, RFC3161_FAIL_REASONS, RFC3161_REASON_STATUS, type RejectingResultsRow, type VerifyResult } from '@typedstandards/verify-core';
+import * as signals from './trust-signal.ts';
+import { resolveInput, rollupVerdict, verifyResolved, presentVerification, type Presentation } from './verify-flow.ts';
 
 type Json = Record<string, unknown>;
 
@@ -105,4 +107,67 @@ test('check #2: a record supplied with no signature is rejected, under the headl
     assert.equal(row.signal.tier, 'alarm', what);
     assert.match(row.signal.detail ?? '', /^No signature was supplied/, what);
   }
+});
+
+// The tiers of trust-signal.ts and the headline, held to verify-core's table of
+// specification §9.1.1 over every status of every check.
+
+const rejecting = (check: RejectingResultsRow): string[] =>
+  Object.entries(REJECTING_RESULTS[check]).filter(([, answer]) => answer === 'rejects').map(([status]) => status).sort();
+const alarming = (table: Record<string, { tier: string }>): string[] =>
+  Object.entries(table).filter(([, signal]) => signal.tier === 'alarm').map(([status]) => status).sort();
+
+test('each table of trust-signal.ts alarms on the statuses §9.1.1 rejects, and on no other', () => {
+  const tables: Array<[RejectingResultsRow, Record<string, { tier: string }>]> = [
+    ['#3', signals.CONTENT_CANONICALIZATION_SIGNALS],
+    ['#4', signals.CONTENT_HASH_SIGNALS],
+    ['#5', signals.KEY_TRUST_SIGNALS],
+    ['#6', signals.SIGNING_KEY_ID_SIGNALS],
+    ['#7', signals.TIMESTAMP_SIGNALS],
+    ['#8', signals.REKOR_SIGNALS],
+    ['#9', signals.BLOB_REF_REASON_SIGNALS],
+    ['#12', signals.TYPE_RESOLUTION_SIGNALS],
+    ['#14', signals.SIGNER_IDENTITY_SIGNALS],
+    ['#15', signals.CAPTURE_METHOD_VOCAB_SIGNALS],
+    ['#16', signals.CONTENT_PROFILE_SIGNALS],
+    ['#17', signals.SYSTEM_PROMPT_SIGNALS],
+  ];
+  for (const [check, table] of tables) assert.deepEqual(alarming(table), rejecting(check), check);
+  // Tables keyed by a verdict and not by a status: no signature, and one that fails.
+  assert.deepEqual(alarming(signals.SIGNATURE_SIGNALS), ['false', 'null']);
+  assert.deepEqual(alarming(signals.LIFECYCLE_ATTESTATION_NODE_ID_SIGNALS), ['false']);
+  assert.deepEqual(alarming(signals.LIFECYCLE_ATTESTATION_SIGNATURE_SIGNALS), ['false', 'null']);
+  assert.deepEqual(alarming(signals.LIFECYCLE_STATE_SIGNALS), []);
+});
+
+test('the headline fails for each status §9.1.1 rejects, and for no other', async () => {
+  const resolved = await resolveInput('bundle', JSON.stringify(captured('q15-255b8e')));
+  const { result } = await verifyResolved(resolved);
+  const headline = (change: object): string => rollupVerdict({ ...result, ...change } as VerifyResult).headline;
+  assert.notEqual(headline({}), 'Verification failed');
+  const fields: Array<[RejectingResultsRow, string]> = [
+    ['#1', 'envelopeIntegrity'],
+    ['#3', 'contentCanonicalization'],
+    ['#4', 'contentHash'],
+    ['#5', 'keyTrust'],
+    ['#6', 'signingKeyIdConsistency'],
+    ['#8', 'rekorCheck'],
+    ['#12', 'typeResolution'],
+    ['#14', 'signerIdentity'],
+    ['#15', 'captureMethodVocab'],
+    ['#16', 'contentProfile'],
+    ['#17', 'systemPrompt'],
+  ];
+  for (const [check, field] of fields) {
+    for (const [status, answer] of Object.entries(REJECTING_RESULTS[check])) {
+      assert.equal(headline({ [field]: { status } }) === 'Verification failed', answer === 'rejects', `${check} ${status}`);
+    }
+  }
+  for (const reason of RFC3161_FAIL_REASONS) {
+    const fails = headline({ hasTimestamp: true, rfc3161: { verified: false, reason } }) === 'Verification failed';
+    assert.equal(fails, RFC3161_REASON_STATUS[reason] === 'failed', `#7 ${reason}`);
+  }
+  // The two answers of check #2 with no signature that verifies.
+  assert.equal(headline({ signatureValid: false, signatureFailReason: 'signature_mismatch' }), 'Verification failed');
+  assert.equal(headline({ signatureValid: null, hasSigning: false }), 'Not signed');
 });

@@ -14,6 +14,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ed25519, ed25519ph } from '@noble/curves/ed25519.js';
 import {
+  MalformedAttestationError,
+  checkAttestationNode,
   verifyLifecycleChain,
   computeEnvelopeHash,
   computeContentHashSha256,
@@ -360,4 +362,46 @@ test('with no signer identifier, an attestation counts when the record\'s own ke
     buildAttestation({ type: ATTESTATION_REINSTATES, createdAt: '2026-06-02T00:00:00.000Z', reason: 'restored', priorWithdrawalNodeId });
   assert.equal(read([own, lift(own.nodeId)]).status, 'active', 'a reinstatement that names it');
   assert.equal(read([own, lift('d'.repeat(64))]).status, 'withdrawn', 'one that names another');
+});
+
+// What a caller can pass for the list and its entries (spec §8.8.1): an entry that holds
+// no attestation node names no record.
+test('an entry with no node is set aside and counted, and the others still count', () => {
+  const w = withdraws(at(1));
+  const none = [null, undefined, 5, 'x', {}, { node: null, nodeId: w.nodeId }, { nodeId: w.nodeId, signature: w.signature }];
+  for (const entry of none) {
+    const alone = resolve([entry as unknown as CarriedLifecycleNode]);
+    assert.deepEqual(alone, { ...resolve([]), entriesWithoutNode: 1 }, JSON.stringify(entry));
+  }
+  const beside = resolve([...none, w] as CarriedLifecycleNode[]);
+  assert.equal(beside.status, 'withdrawn');
+  assert.equal(beside.entriesWithoutNode, none.length);
+  assert.equal('failedAttestations' in beside, false);
+  assert.equal('otherRecordAttestations' in beside, false);
+  assert.equal('entriesWithoutNode' in resolve([w]), false, 'absent when there is none');
+  assert.equal('entriesWithoutNode' in resolve([]), false);
+});
+
+test('a node that is no object names no record; one that names the record with no nodeId or signature fails', () => {
+  const w = withdraws(at(1));
+  for (const node of ['x', []]) {
+    const r = resolve([{ node, nodeId: w.nodeId } as unknown as CarriedLifecycleNode]);
+    assert.equal(r.otherRecordAttestations?.length, 1, JSON.stringify(node));
+    assert.equal('entriesWithoutNode' in r, false);
+  }
+  for (const entry of [{ node: w.node, signature: w.signature }, { ...w, signature: null }, { ...w, signature: 'x' }]) {
+    const r = resolve([entry as unknown as CarriedLifecycleNode]);
+    assert.equal(r.failedAttestations?.length, 1, JSON.stringify(entry).slice(0, 80));
+  }
+});
+
+test('a list that is no array, and a lone attestation with no node, throw MalformedAttestationError', () => {
+  const w = withdraws(at(1));
+  const named = (err: unknown): boolean => err instanceof MalformedAttestationError && err.name === 'MalformedAttestationError';
+  for (const carried of [null, undefined, {}, 'x', 5, w]) {
+    assert.throws(() => resolve(carried as unknown as CarriedLifecycleNode[]), named, JSON.stringify(carried)?.slice(0, 40));
+  }
+  for (const carried of [null, undefined, {}, { node: null, nodeId: w.nodeId }, 5]) {
+    assert.throws(() => checkAttestationNode(carried as unknown as CarriedLifecycleNode), named, JSON.stringify(carried));
+  }
 });

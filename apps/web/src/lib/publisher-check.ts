@@ -43,8 +43,8 @@ import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { parseStrictJson, validateRegistry, type TrustRegistry } from '@typedstandards/verify-core';
-import { buildVerifyInput, checkSignalsOf, hasKeyDerivedSigner, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
+import { parseStrictJson, rejectingChecks, validateRegistry, type RejectingCheck, type TrustRegistry } from '@typedstandards/verify-core';
+import { buildVerifyInput, decodeRecordBytes, resolveCarriedLifecycle, runVerify, type Commitment } from './verify-flow.ts';
 import { isPublicHost, utcDay } from './lookup-count.ts';
 import {
   DECLARATION_PATH,
@@ -254,9 +254,20 @@ export interface FetchOptions {
   ca?: string;
 }
 
+/** A body's text, read as the site reads a record's file: UTF-8, with one byte order mark
+ *  at the start skipped. `null` when its bytes are not UTF-8 or a second mark follows. */
+function bodyText(body: Uint8Array<ArrayBuffer>): string | null {
+  try {
+    const text = decodeRecordBytes(body, 'The body');
+    return text.startsWith('\ufeff') ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * GET an https address under the rules above. The body's text when the server
- * answers 200 within the bounds; `null` otherwise, a redirect among them.
+ * GET an https address under the rules above. The body's text (`bodyText`) when the
+ * server answers 200 within the bounds; `null` otherwise, a redirect among them.
  */
 export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<string | null> {
   let url: URL;
@@ -310,7 +321,7 @@ export function fetchPublic(address: string, opts: FetchOptions = {}): Promise<s
           }
           chunks.push(chunk);
         });
-        res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+        res.on('end', () => done(bodyText(Buffer.concat(chunks))));
         res.on('error', () => done(null));
       },
     );
@@ -353,7 +364,7 @@ function optionalString(v: unknown): string | null {
 }
 
 /** The checks rule 3 reads elsewhere: #5 (the key), #7 and #8 (rule 5) and #10's status (rule 6). */
-const READ_BY_OWN_RULE = new Set(['5', '7', '8']);
+const READ_BY_OWN_RULE: ReadonlySet<RejectingCheck['check']> = new Set(['#5', '#7', '#8']);
 
 /** Check one origin that passed the entry rule and rule 1. */
 export async function checkDeclaration(origin: string, fetchText: FetchText): Promise<Outcome> {
@@ -418,13 +429,7 @@ export async function checkDeclaration(origin: string, fetchText: FetchText): Pr
     const input = buildVerifyInput(commitment, pkg, { offline: true });
     const lifecycle = resolveCarriedLifecycle(commitment, pkg, registry, 'declared-url');
     result = await runVerify(input, registry, lifecycle, 'declared-url', { offline: true });
-    const signals = checkSignalsOf(
-      result,
-      { kind: 'fetched', url: registryUrl, available: true, provenance: 'declared-url' },
-      hasKeyDerivedSigner(pkg),
-      true,
-    );
-    rejected = signals.some((s) => s.signal.tier === 'alarm' && !READ_BY_OWN_RULE.has(s.num));
+    rejected = rejectingChecks(result).some((c) => !READ_BY_OWN_RULE.has(c.check));
   } catch {
     return { kind: 'failed', refusal: refuse('refuse-signature') };
   }

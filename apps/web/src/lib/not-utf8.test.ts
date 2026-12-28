@@ -2,7 +2,8 @@
 // (specification §8.2), on each path a file's bytes arrive by: an uploaded bundle, a
 // commitment fetched by address, and a package fetched from `packageUrl`. One byte
 // order mark at the very start is skipped. The refusal stops the verification, as a
-// repeated member name does (repeated-member-name.test.ts).
+// repeated member name does (repeated-member-name.test.ts). A key document is read by
+// the same rules; one they refuse is not used, a step says so, and the run goes on.
 //
 // Fixture: `__fixtures__/q15-self-certified.json` (its README gives the provenance),
 // served and uploaded as bytes. The bytes that are not UTF-8 are made here, by
@@ -11,7 +12,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { NotUtf8Error, readUploadedBundle, resolveCommitment, resolveInput, verifyResolved, VerifyFlowError, type ResolveStep } from './verify-flow.ts';
+import { HOST_DIRECTORY_PATH } from './host-directory.ts';
+import { HOST_DIRECTORY, NotUtf8Error, readUploadedBundle, recheckKeyTrustLive, resolveCommitment, resolveInput, verifyResolved, VerifyFlowError, type ResolveStep } from './verify-flow.ts';
 
 const TEXT = readFileSync(new URL('./__fixtures__/q15-self-certified.json', import.meta.url), 'utf8');
 const BUNDLE = JSON.parse(TEXT) as { packageHash: string; package: { summary: string } };
@@ -107,4 +109,58 @@ test('a fetched commitment that starts with one byte order mark is read', async 
     resolveCommitment('hash', 'some-slug', undefined, { host: PUBLISHER }),
   );
   assert.equal(value.commitment.packageHash, BUNDLE.packageHash);
+});
+
+// --- The key document a record declares -------------------------------------------------
+
+const REGISTRY_URL = `${PUBLISHER}/.well-known/typed-publisher.json`;
+const KEY = { ...(BUNDLE as unknown as { signature: { kid: string; publicKey: string } }).signature };
+/** A key document that lists the fixture's key as revoked, so that reading it shows. */
+const REGISTRY = JSON.stringify({ publisher: 'Example', keys: [{ kid: KEY.kid, publicKey: KEY.publicKey, status: 'revoked' }] });
+const UNREADABLE: Array<[string, Uint8Array<ArrayBuffer>]> = [
+  ['not UTF-8', (() => { const b = utf8(REGISTRY); b[REGISTRY.indexOf('Example')] = 0xff; return b; })()],
+  ['a repeated member name', utf8(REGISTRY.replace('{', '{"publisher":"Other",'))],
+];
+
+/** Run the fixture as a bundle that declares REGISTRY_URL, served as `bytes`. */
+async function withKeyDocument(bytes: Uint8Array<ArrayBuffer>) {
+  const steps: ResolveStep[] = [];
+  const { value } = await serving({ [REGISTRY_URL]: bytes }, async () => {
+    const resolved = await resolveInput('bundle', JSON.stringify({ ...BUNDLE, trustRegistryUrl: REGISTRY_URL }), undefined, (s) => steps.push(s));
+    return { resolved, ...(await verifyResolved(resolved)) };
+  });
+  return { ...value, step: steps.find((s) => s.key === 'registry') };
+}
+
+test('a key document that is UTF-8 is read, with one byte order mark at its start or none', async () => {
+  for (const bytes of [utf8(REGISTRY), new Uint8Array([...BOM, ...utf8(REGISTRY)])]) {
+    const { result, step } = await withKeyDocument(bytes);
+    assert.equal(step?.label, 'Fetched publisher trust registry');
+    assert.equal(result.keyTrust?.status, 'revoked');
+  }
+});
+
+test('a key document that is not UTF-8, or repeats a member name, is not used: a step says so and the run goes on', async () => {
+  for (const [what, bytes] of UNREADABLE) {
+    const { resolved, result, step } = await withKeyDocument(bytes);
+    assert.equal(step?.label, 'The declared trust registry could not be read — the signing key was not checked against one', what);
+    assert.equal(step?.state, 'skipped', what);
+    assert.equal(resolved.registry, undefined, what);
+    assert.equal(result.envelopeIntegrity.status, 'verified', what);
+    assert.equal(result.keyTrust?.status, 'self_certified', what);
+  }
+});
+
+test('the live re-check does not use a key document that is not UTF-8 or repeats a member name', async () => {
+  const { resolved, input, result } = await withKeyDocument(utf8(REGISTRY));
+  const directory = utf8(JSON.stringify(HOST_DIRECTORY));
+  for (const [what, bytes] of UNREADABLE) {
+    await serving({ [REGISTRY_URL]: bytes, [HOST_DIRECTORY_PATH]: directory }, () =>
+      assert.rejects(
+        recheckKeyTrustLive(resolved.commitment, result, input),
+        /^Error: The live registry at example-publisher\.test\/\.well-known\/typed-publisher\.json is not a valid trust registry\.$/,
+        what,
+      ),
+    );
+  }
 });

@@ -10,10 +10,13 @@
 //
 // A record is ok when:
 //   - #1 reads `verified` and #2 `true`: a host serves only what it holds in full;
-//   - no check reads alarm, by the alarm entries of typedstandards.org's verifier
-//     (apps/web/src/lib/trust-signal.ts, as the CLI's readings.ts copies them at
-//     41c43c9), and, when a registry is served, #5 reads `active`: host-core built
-//     that registry from these records, so any other reading is an inconsistency;
+//   - no check rejects it (verify-core's `rejectingChecks`, the table of specification
+//     §9.1.1), and, when a registry is served, #5 reads `active`: host-core built that
+//     registry from these records, so any other reading is an inconsistency;
+//   - the timestamp and the log proof its view carries, if any, are read by #7 and #8.
+//     Both are checked offline. The view's `rekorEntryId` is not given to verify-core,
+//     which would fetch that entry from the log, so a view that carries only the id
+//     reads #8 as absent;
 //   - every carried attestation targets this record, is intact and validly signed;
 //   - the status the carried attestations give (verifyLifecycleChain, bound by the
 //     record's own key) equals the index's, with its withdrawn or superseded fields;
@@ -24,13 +27,16 @@
 //     served registry.
 
 import {
+  rejectingChecks,
   resolvePackageType,
   validateRegistry,
   verifyAttestationNode,
   verifyRecord as coreVerifyRecord,
   type FetchLike,
   type LifecycleResolution,
+  type RejectingCheck,
   type TrustRegistry,
+  type VerifyInput,
   type VerifyResult,
 } from '@typedstandards/verify-core';
 import { HostError, isObject, parseJsonFile, sameJson, type FileMap, type JsonObject } from './json.ts';
@@ -59,34 +65,44 @@ export interface VerifyOptions {
   verifyRecord?: typeof coreVerifyRecord;
 }
 
-// The alarm entries of the verifier's tables, by check. Check #5's `unknown_key` and
-// `unknown_status` are read only from a registry, and with one served every status but
-// `active` fails below.
-const ALARM = {
-  contentHash: ['content_hash_mismatch'],
-  keyTrust: ['deprecated_invalid', 'revoked'],
-  signingKeyIdConsistency: ['signingKeyId_mismatch'],
-  signerIdentity: ['signer_identity_mismatch', 'key_derived_mismatch'],
-  captureMethodVocab: ['captureMethod_unknown'],
-  blobRef: ['invalid_ref', 'size_mismatch', 'hash_mismatch'],
-} as const;
+/** The checks a stricter rule here reads: #1, #2 and #5 in `checkFailures`, #10 in `carriedFailures`. */
+const OWN_RULE: ReadonlySet<RejectingCheck['check']> = new Set(['#1', '#2', '#5', '#10']);
 
-const includes = (list: readonly string[], v: string | undefined): boolean => v !== undefined && list.includes(v);
+/** What a rejecting check prints: its number, field and status, and the reason behind a `failed`. */
+function lineOf(r: VerifyResult, c: RejectingCheck): string {
+  const reason = c.check === '#7' ? r.rfc3161?.reason : c.check === '#8' ? r.rekorCheck.reason : undefined;
+  return `${c.check} ${c.field} ${c.status}${reason ? ` (${reason})` : ''}`;
+}
 
-/** The failures verify-core's result shows for a record a host serves. */
+/** The failures verify-core's result shows for a record a host serves, by check number. */
 function checkFailures(r: VerifyResult, registryServed: boolean): string[] {
-  const out: string[] = [];
+  const rejecting = rejectingChecks(r);
+  const out: Array<[number, string]> = rejecting.filter((c) => !OWN_RULE.has(c.check)).map((c) => [Number(c.check.slice(1)), lineOf(r, c)]);
   const integrity = r.envelopeIntegrity.status === 'unavailable' ? `unavailable:${r.envelopeIntegrity.reason ?? 'unfetchable'}` : r.envelopeIntegrity.status;
-  if (r.envelopeIntegrity.status !== 'verified') out.push(`#1 envelopeIntegrity ${integrity}`);
-  if (r.signatureValid !== true) out.push(`#2 signatureValid ${String(r.signatureValid)}`);
-  if (includes(ALARM.contentHash, r.contentHash?.status)) out.push(`#4 contentHash ${r.contentHash!.status}`);
+  if (r.envelopeIntegrity.status !== 'verified') out.push([1, `#1 envelopeIntegrity ${integrity}`]);
+  if (r.signatureValid !== true) out.push([2, `#2 signatureValid ${String(r.signatureValid)}`]);
   const trust = r.keyTrust?.status;
-  if (includes(ALARM.keyTrust, trust) || (registryServed && trust !== 'active')) out.push(`#5 keyTrust ${String(trust)}`);
-  if (includes(ALARM.signingKeyIdConsistency, r.signingKeyIdConsistency?.status)) out.push(`#6 signingKeyIdConsistency ${r.signingKeyIdConsistency!.status}`);
-  for (const ref of r.blobRefs) if (!ref.ok && includes(ALARM.blobRef, ref.reason)) out.push(`#9 blobRefs.${ref.field} ${String(ref.reason)}`);
-  if (includes(ALARM.signerIdentity, r.signerIdentity?.status)) out.push(`#14 signerIdentity ${r.signerIdentity!.status}`);
-  if (includes(ALARM.captureMethodVocab, r.captureMethodVocab?.status)) out.push(`#15 captureMethodVocab ${r.captureMethodVocab!.status}`);
-  return out;
+  if (rejecting.some((c) => c.check === '#5') || (registryServed && trust !== 'active')) out.push([5, `#5 keyTrust ${String(trust)}`]);
+  return out.sort(([a], [b]) => a - b).map(([, line]) => line);
+}
+
+type CarriedProofs = Pick<VerifyInput, 'rfc3161Timestamp' | 'rekorInclusionProof' | 'rekorEntryBody'>;
+
+/** A view's text member: a string, or null when the view carries none. */
+function carriedText(b: JsonObject, field: string): string | null {
+  const v = b[field];
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string') throw new HostError(`${field} must be a string or null`);
+  return v;
+}
+
+/** The proofs a view carries, as verify-core reads them offline. */
+function carriedProofs(b: JsonObject): CarriedProofs {
+  return {
+    rfc3161Timestamp: carriedText(b, 'rfc3161Timestamp'),
+    rekorInclusionProof: b['rekorInclusionProof'] as VerifyInput['rekorInclusionProof'],
+    rekorEntryBody: carriedText(b, 'rekorEntryBody'),
+  };
 }
 
 function carriedFailures(carried: CarriedNode[], packageHash: string): string[] {
@@ -165,11 +181,13 @@ async function verifyOne(
   if (!isObject(b) || !isObject(b['package']) || typeof b['packageHash'] !== 'string') return fail([`${key} carries no package and packageHash`]);
   let carried: CarriedNode[];
   let signature;
+  let proofs: CarriedProofs;
   try {
     signature = checkSignature(b['signature'], `${key}: signature`);
     const list = b['lifecycleAttestations'] ?? [];
     if (!Array.isArray(list)) throw new HostError(`${key}: lifecycleAttestations must be an array`);
     carried = list.map((c, i) => checkCarriedNode(c, `${key}: lifecycleAttestations[${i}]`));
+    proofs = carriedProofs(b);
   } catch (err) {
     return fail([(err as Error).message]);
   }
@@ -177,7 +195,7 @@ async function verifyOne(
   const packageHash = b['packageHash'];
   const life = lifecycleOf(carried, packageHash, pkg, signature);
   const result = await verify(
-    { package: JSON.parse(JSON.stringify(pkg)) as JsonObject, packageHash, signature },
+    { package: JSON.parse(JSON.stringify(pkg)) as JsonObject, packageHash, signature, ...proofs },
     { registry, ...(registry ? { registryProvenance: 'declared-url' as const } : {}), fetch, lifecycleResolution: life },
   );
   const failures = [

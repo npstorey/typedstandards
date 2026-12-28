@@ -100,17 +100,17 @@ export function Verifier({
   // `resolveHost` is passed in rather than read from state so a picker click can set
   // the host and kick off the run in the same tick without racing the state update.
   const run = useCallback(async (input: string, resolveHost: string) => {
-    const s = input.trim();
-    if (!s) return;
+    if (!input.trim()) return;
     const ac = begin();
 
-    const mode = detectInputMode(s);
+    const mode = detectInputMode(input);
+    const onStep = (step: ResolveStep) => setSteps((prev) => [...prev, step]);
     try {
       const resolvedInput = await resolveInput(
         mode,
-        s,
+        input,
         ac.signal,
-        (step) => setSteps((prev) => [...prev, step]),
+        onStep,
         // Only consulted for a bare identifier; 'url'/'bundle' carry their own origin.
         { host: resolveHost },
       );
@@ -118,7 +118,7 @@ export function Verifier({
       setResolved(resolvedInput);
 
       setPhase("verifying");
-      const { input: vinput, result } = await verifyResolved(resolvedInput);
+      const { input: vinput, result } = await verifyResolved(resolvedInput, onStep);
       if (ac.signal.aborted) return;
       setResult(result);
 

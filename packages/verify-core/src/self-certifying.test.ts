@@ -367,8 +367,15 @@ test('check #14 never reports ok under a key-derived identifier', async () => {
   }
   // Called directly with no envelope key, the registry's agreeing identity is
   // not reported as `ok` either: nothing established the identifier.
-  const direct = checkSignerIdentity(match.pkg, match.kid ?? undefined, registryFor(match, 'active'));
+  const direct = checkSignerIdentity(match.pkg, match.kid ?? undefined, registryFor(match, 'active'), undefined);
   assert.deepEqual(direct, { status: 'no_registry_identity', claimed: match.identifier });
+});
+
+test('checkSignerIdentity: a caller states the envelope key, undefined included', () => {
+  const c = buildCanary({ identifierKey: KEY_A, signingKey: KEY_A });
+  // @ts-expect-error -- the fourth argument is required: without the key no entry is found.
+  const unstated = checkSignerIdentity(c.pkg, undefined, undefined);
+  assert.deepEqual(unstated, checkSignerIdentity(c.pkg, undefined, undefined, undefined));
 });
 
 test('check #14: a key that cannot be decoded is a key_derived_mismatch with no derived value', () => {

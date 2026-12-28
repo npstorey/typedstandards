@@ -6,6 +6,29 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## Unreleased
+
+- **The table of specification §9.1.1 is exported** as `REJECTING_RESULTS`: for each check, which statuses
+  reject the node and which are reported. `rejectingChecks(result)` lists the checks of a `verifyRecord`
+  result that reject the node, in the order of their numbers, each with its field and status; the list is
+  empty when none does. Results found while a file is read (the table's `before #1`) are not in a result, so
+  the function does not list them.
+- **`checkSignerIdentity` requires its fourth argument**, `publicKey: string | undefined`. No registry entry is
+  found without the envelope's key, so a caller that has none now passes `undefined`. What it returns is
+  unchanged.
+- **A malformed trust registry has an error of its own.** A key lookup in a registry with no list of `keys`, or
+  with an entry that is null or undefined, throws `MalformedRegistryError`, whose message names
+  `validateRegistry`. `verifyRecord` and the other functions that look a key up throw the same error. An entry
+  of another wrong shape lists no key.
+- **Check #10: an entry with no attestation node is set aside and counted.** `verifyLifecycleChain` gives the
+  count as `entriesWithoutNode` (absent when there is none); the other entries are read as before. A list that
+  is not an array, and a call to `checkAttestationNode` with no node, throw `MalformedAttestationError`.
+- **One rule for an envelope's `kid`.** Missing, `null` and `""` say that the envelope has none; any other value is
+  its `kid`. One that is not a string is in no key document, so check #5 reads `unknown_key` when a document is
+  held. Checks #5, #6, #10 and #14 and the result's `kid` read the same rule.
+- `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
+  verify, as `REKOR_REASON_STATUS` does for check #8.
+
 ## 0.18.0 — 2026-12-28
 
 **A minor bump**: new exports and result fields, and checks #2, #4, #5, #7, #8, #10 and #14 give another

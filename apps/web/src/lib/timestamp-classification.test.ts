@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   RFC3161_FAIL_REASONS,
+  RFC3161_REASON_STATUS,
   SIGNING_KEY_ID_CONSISTENCY_STATUSES,
   BLOB_REF_VERIFY_REASONS,
   type VerifyResult,
@@ -78,6 +79,11 @@ test('#94: the classification is the seat’s, code by code (issuecomment-578423
   assert.equal(classifyTimestamp(true, null), 'caveats');
   assert.equal(classifyTimestamp(true, { verified: false, reason: 'a_reason_added_later' }), 'caveats');
   assert.equal(classifyTimestamp(true, { verified: false, reason: 'toString' }), 'caveats', 'not a prototype key');
+});
+
+test('each class is the status verify-core gives the reason, which decides the headline', () => {
+  const classed = Object.fromEntries(Object.entries(TIMESTAMP_FAILURE_CLASS).map(([k, c]) => [k, c === 'fails' ? 'failed' : 'unconfirmed']));
+  assert.deepEqual(classed, RFC3161_REASON_STATUS);
 });
 
 test('guard: every check #6 status verify-core reports has a tier; only a mismatch alarms', () => {
