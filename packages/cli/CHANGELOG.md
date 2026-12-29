@@ -3,6 +3,22 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## Unreleased
+
+**A minor bump**: `verify` and `view` give another lifecycle status for some records, and `verify` reads the
+view's `lifecycle` member. The section numbers are the specification's.
+
+- **Check #10, a package that names no signer (§8.10.1):** `verify` and `view` count a carried `withdraws`,
+  `reinstates`, `supersedes` or `revises` that the record's own key signed, whatever signer it names. A trust
+  registry carried in the file gives no name. A package that names a signer reads as before.
+- **Check #10, the view's `lifecycle` member (§8.10.4):** `verify` reads it when the view carries no `withdraws`,
+  `reinstates` or `supersedes` that names the record. A withdrawal it states gives the status, with
+  `lifecycle.source` `legacy-columns` in `--json`, and one line on stderr says that no signature covers the status.
+  The exit code does not change.
+- `verify` exits 2 on a `lifecycle` that is not an object, or whose `withdrawnAt`, `withdrawnReason`,
+  `reinstatedAt` or `reinstatedReason` is not a string. `null`, for the member or for one of these fields, reads as
+  absent. The member was not read before.
+
 ## 0.6.1 — 2026-12-29
 
 **A patch**: `verify` reads some `null` members on which it exited 2. No command, option or printed field is added.

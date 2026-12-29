@@ -104,8 +104,11 @@ that shipped at reduced depth in v0.1:
   it verifies: pass `rekorIntegratedTime`, `rekorSignedEntryTimestamp` and
   `rekorLogIndex`, and read `rekorTime`.
 - **#10 lifecycle** — independent verification of the signed lifecycle
-  attestation chain, including reachability from the package node, instead of
-  trusting a host-reported state.
+  attestation chain, including reachability from the package node.
+  `lifecycleTargetOf` gives the signer the chain is matched against, for a package that
+  names none too (specification §8.10.1). A host-reported state (`input.lifecycle`) is
+  read only when no `withdraws`, `reinstates` or `supersedes` names the record, and the
+  result then reads `source: 'legacy-columns'`: no signature covers it (§8.10.4).
 
 Verification is offline-first: from a self-contained commitment bundle the full
 sequence runs with zero network access (demonstrated by a hermetic,

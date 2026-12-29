@@ -23,7 +23,7 @@ import { NO_SIGNER_PACKAGE, OTHER_KEY, OTHER_KID, PACKAGE_HASH, RECORD_KEY, RECO
 const P = 'platform:example-publisher';
 
 /** The context of a target record that names no signer. */
-const withRecordKey = { target: { signerIdentifier: null, publicKey: RECORD_KEY.publicKey } } as unknown as AttestationCheckContext;
+const withRecordKey: AttestationCheckContext = { target: { signerIdentifier: null, publicKey: RECORD_KEY.publicKey } };
 
 test('checkAttestationNode, no signer known: an attestation the record\'s key signed is authorized, whatever it names', () => {
   for (const named of [P, 'platform:any-name', RECORD_KEY.did]) {
@@ -39,7 +39,7 @@ test('checkAttestationNode, no signer known: an attestation another key signed i
 });
 
 test('checkAttestationNode, no signer known and no key to compare: not checked', () => {
-  const noKey = { target: { signerIdentifier: null } } as unknown as AttestationCheckContext;
+  const noKey: AttestationCheckContext = { target: { signerIdentifier: null } };
   assert.equal(checkAttestationNode(attest(RECORD_KEY, P, RECORD_KID), noKey).status, 'not_checked');
 });
 

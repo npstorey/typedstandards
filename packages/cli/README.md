@@ -169,8 +169,9 @@ Signs an `attestation/withdraws/v1` for a record with the same key path. The inp
 names `targetNodeId` (the record's envelope hash), `reason` and `signer`. It may also
 name `effectiveAt`, `packageId`, `createdAt` and `signingKeyId`, filled as for `sign`
 when absent. For the withdrawal to change the record's status, `signer.identifier`
-must be the record's own. Prints `{node, nodeId, signature}`, the shape `view`
-carries. A correction is a withdrawal plus a new record.
+must be the record's own; for a record whose package names no signer, the record's own
+key must sign it (specification §8.10.1). Prints `{node, nodeId, signature}`, the shape
+`view` carries. A correction is a withdrawal plus a new record.
 
 `attest` signs the other lifecycle and claim-to-claim sub-types.
 
@@ -220,7 +221,9 @@ identifier reads `key_unbound` (attention), printed on stderr, exit 0: a verifie
 it only through a registry fetched from its declared URL. A `supersedes` or a
 `reinstates` moves the record's status only when `signer.identifier` is the record's own and a verifier can
 bind the signing key to it: by derivation for a `did:key`, and otherwise through the
-record's own signing key or a registry fetched from its declared URL.
+record's own signing key or a registry fetched from its declared URL. When the record's
+package names no signer, one that the record's own key signed counts, whatever
+`signer.identifier` it gives (specification §8.10.1); `view` and `verify` read it so.
 
 **What a `reinstates` lifts.** It returns the record to `active` only when its
 `priorWithdrawalNodeId` is the `nodeId` of the latest withdrawal before it that the
@@ -277,7 +280,8 @@ typedstandards verify --input <file|-> [--package <file>] [--blob <file>]... [--
 Runs verify-core's checks offline over what `sign` or `view` printed, or over the
 commitment view a host serves, and prints `{ok, nodeId, failures}`. `--json` adds
 `checks` (verify-core's full result, every check's fields) and `lifecycle` (the
-lifecycle resolution from the carried lifecycle attestations). `--package` names the
+lifecycle resolution from the carried lifecycle attestations, or from the view's
+`lifecycle` member as stated below). `--package` names the
 package's file when the view does not carry it inline. `--blob` supplies a referenced
 file's bytes. Files are matched to the record's BlobRefs by SHA-256; when exactly one
 file and one reference are left over, they are paired, so a changed file reads as a
@@ -297,9 +301,18 @@ fetch that entry from the log and `verify` makes no network request. It prints
 `not checked offline: the log's copy of entry <id>` instead, and in `--json`,
 `checks.rekorVerified` is `null` and `checks.hasRekor` is `false`. It accepts
 and does not read `signerIdentity`, `trustRegistryUrlLegacy`,
-`evidenceProtocolVersion`, the view's `lifecycle` summary, or a carried attestation's
-`hasTimestamp` and `hasRekor`. Each is the host's statement, not signed, and none
-changes a reading or the output. The package comes inline, as `package`, or from
+`evidenceProtocolVersion`, or a carried attestation's `hasTimestamp` and `hasRekor`. Each
+is the host's statement, not signed, and none changes a reading or the output.
+
+`verify` reads the view's `lifecycle` member when the view carries no `withdraws`,
+`reinstates` or `supersedes` that names the record (specification §8.10.4). When that
+member states a withdrawal (`withdrawnAt`), it gives the status, with
+`lifecycle.source` `legacy-columns` in `--json`, and stderr says that no signature covers
+the status. It refuses nothing, so the exit code does not change. A `lifecycle` that is
+not an object, or whose `withdrawnAt`, `withdrawnReason`, `reinstatedAt` or
+`reinstatedReason` is not a string, exits 2; `null` is read as absent.
+
+The package comes inline, as `package`, or from
 `--package`:
 
 ```sh

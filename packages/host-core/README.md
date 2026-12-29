@@ -100,8 +100,11 @@ carry each record's status.
 Records follow the manifest's order. `bundle` is a path relative to `host`, or an
 absolute URL. `status`, `withdrawn {at, reason}` and `superseded {at,
 successorNodeId}` are verify-core's `verifyLifecycleChain` reading of the
-attestations each bundle carries, bound by the record's own signing key as the CLI
-binds them. They are never read from input. `$comment` and `trustRegistryUrl` are
+attestations each bundle carries, matched against the package's signer and bound by the
+record's own signing key, as the CLI reads them. `build` and `verify` read them from the
+bundle alone: a served registry is not used for this, so for a package that names no
+signer the record's own key decides (specification §8.10.1). They are never read from
+input. `$comment` and `trustRegistryUrl` are
 present when the manifest gives a comment and serves a registry.
 
 `type` is the type verify-core's `resolvePackageType` resolves for the package. A

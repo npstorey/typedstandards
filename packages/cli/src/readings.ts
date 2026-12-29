@@ -31,6 +31,7 @@ import {
   type ContentHashStatus,
   type ContentProfileStatus,
   type KeyTrustStatus,
+  type LifecycleTarget,
   type RejectingResultsRow,
   type RekorCheckStatus,
   type Rfc3161FailReason,
@@ -254,11 +255,9 @@ export interface CarriedProofs {
   rekorEntryCarried?: boolean;
 }
 
-/** The record the carried nodes attest about: its signer identifier and signing key. */
-export interface ReadingTarget {
-  signerIdentifier: string;
-  publicKey: string;
-}
+/** The record the carried nodes attest about: its signer identifier and signing key,
+ *  as verify-core's `lifecycleTargetOf` gives them. */
+export type ReadingTarget = LifecycleTarget;
 
 /**
  * Every check's reading for one `verifyRecord` result and the lifecycle nodes the

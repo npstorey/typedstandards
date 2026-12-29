@@ -8,18 +8,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { lifecycleTargetOf, verifyLifecycleChain, verifyRecord, type VerifySignatureEnvelope } from '@typedstandards/verify-core';
 import { EXIT } from './errors.ts';
 import { run } from './run.ts';
 import { memoryIo } from './harness.test.ts';
+import { readingsOf, type CarriedNode } from './readings.ts';
 
 type Json = Record<string, unknown>;
 interface Case {
   id: string;
   what: string;
-  record: { package: Json; packageHash: string; signature: Json };
-  carried: Json;
+  record: { package: Json; packageHash: string; signature: VerifySignatureEnvelope };
+  carried: CarriedNode;
   document: Json;
   status: string;
+  reading: string;
 }
 interface Key {
   did: string;
@@ -76,6 +79,21 @@ test('verify, a document carried in the view gives no name: each case reads as w
   const read: Record<string, string> = {};
   for (const c of NO_SIGNER_CASES) read[c.id] = (await verify(viewOf(c, { trustRegistry: c.document }))).lifecycle.status;
   assert.deepEqual(read, byId((c) => c.status));
+});
+
+// `verify` prints a signer reading only at attention or alarm, so the reading itself is
+// read here, from the function and the target `verify` takes it from.
+test('an attestation the status counts reads authorized, and one another key signed other_signer', async () => {
+  const read: Record<string, string | undefined> = {};
+  for (const c of NO_SIGNER_CASES) {
+    const target = lifecycleTargetOf(c.record);
+    const lifecycleResolution = verifyLifecycleChain([c.carried], c.record.packageHash, target.signerIdentifier, { targetPublicKey: target.publicKey });
+    const result = await verifyRecord(c.record, { registry: undefined, lifecycleResolution });
+    const readings = readingsOf(result, [c.carried], c.record.packageHash, target);
+    read[c.id] = readings.find((r) => r.field === 'lifecycleAttestations[0].signer')?.status;
+    assert.equal(read[c.id] === 'authorized', result.lifecycle.status === 'withdrawn', c.id);
+  }
+  assert.deepEqual(read, byId((c) => c.reading));
 });
 
 test('view, a package that names no signer: the lifecycle member states the status §8.10.1 gives', async () => {

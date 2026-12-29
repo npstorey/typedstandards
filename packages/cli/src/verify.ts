@@ -4,15 +4,19 @@
 // checks its own result with it before printing, `view` checks the record it is
 // asked to serve, and `verify` reports it. verify-core's `verifyRecord` runs the
 // checks with the offline fetcher and no trust registry; the lifecycle comes from
-// the carried withdrawals through `verifyLifecycleChain`. A trust registry the file
-// carries is read after them, and only to refuse a record (carried-registry.ts).
+// the carried attestations through `verifyLifecycleChain`, matched against the signer
+// `lifecycleTargetOf` gives. A trust registry the file carries is read after them, and
+// only to refuse a record (carried-registry.ts).
 //
 // `verify` also reads the commitment view a host serves (typedstandards#166):
 // produce-core's `buildCommitmentView` with the host's additions. Its RFC 3161 token
 // and log inclusion proof go to verify-core, which checks them offline (#7, #8).
 // Its log entry id does not: checking that entry's hash against the record needs
-// the log, so `verify` reports it as not checked. What else a host adds, the trust
-// registry excepted, is its own unsigned statement, accepted and not read.
+// the log, so `verify` reports it as not checked. The view's `lifecycle` member gives
+// the status when the view carries no `withdraws`, `reinstates` or `supersedes` that
+// names the record (spec §8.10.4), and `verify` then says that no signature covers it.
+// What else a host adds, the trust registry excepted, is its own unsigned statement,
+// accepted and not read.
 //
 // `verify` also reads one attestation on its own, as `withdraw` and `attest` print it
 // (typedstandards#120), through verify-core's `checkAttestationNode`. It holds no target
@@ -24,6 +28,7 @@ import {
   checkAttestationNode,
   isBlobRef,
   isKeyDerivedIdentifier,
+  lifecycleTargetOf,
   provedTimeOf,
   sha256Hex,
   verifyLifecycleChain,
@@ -31,6 +36,7 @@ import {
   type BlobRef,
   type BlobRefField,
   type CaptureMethodVocabCheck,
+  type CommitmentLifecycleState,
   type LifecycleResolution,
   type CarriedInclusionProof,
   type CarriedRekorTime,
@@ -57,7 +63,8 @@ export interface Verdict {
   refused: string[];
   /** What the record carried that offline verification does not check. */
   notChecked: string[];
-  /** What a trust registry carried in the file says, and what that does to the verdict. */
+  /** What a trust registry carried in the file says, and what that does to the verdict;
+   *  a log time that is not proved; and a status that is the host's own statement. */
   notes: string[];
 }
 
@@ -85,6 +92,8 @@ export interface RecordToVerify {
   rekorEntryId?: string;
   /** The trust registry the view carries, as it is; it can only refuse the record. */
   trustRegistry?: unknown;
+  /** The view's `lifecycle` member: the host's own statement of the status. */
+  lifecycle?: CommitmentLifecycleState;
 }
 
 /**
@@ -101,21 +110,24 @@ function captureMethodCheck(pkg: JsonObject, check: CaptureMethodVocabCheck | nu
 
 export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Verdict> {
   const offline = offlineFetch(record.local);
-  const signer = record.package['signer'];
-  const signerId = isObject(signer) && typeof signer['identifier'] === 'string' ? signer['identifier'] : '';
   // A carried attestation moves status only when its key is bound to the signer it
   // names; the record's own signing key is what verify holds to bind it.
+  const target = lifecycleTargetOf(record);
   const lifecycleResolution =
     record.carried.length > 0
-      ? verifyLifecycleChain(record.carried, record.packageHash, signerId, { targetPublicKey: record.signature.publicKey })
+      ? verifyLifecycleChain(record.carried, record.packageHash, target.signerIdentifier, { targetPublicKey: target.publicKey })
       : undefined;
   const verified = await (io.verifyRecord ?? verifyRecord)(
-    { package: record.package, packageHash: record.packageHash, signature: record.signature, ...record.proofs },
+    { package: record.package, packageHash: record.packageHash, signature: record.signature, lifecycle: record.lifecycle, ...record.proofs },
     { registry: undefined, fetch: offline.fetch, ...(lifecycleResolution ? { lifecycleResolution } : {}) },
   );
   // A log time that is not proved refuses nothing by itself, so it is said here.
   const { status, reason, fields = [] } = verified.rekorTime;
   const logTime = status === 'not_proved' ? [`the log's time in the file is not a proved time, so it is not used: ${[reason, ...fields].join(' ')}`] : [];
+  const hostStatus =
+    verified.lifecycle.source === 'legacy-columns'
+      ? [`the lifecycle status ${verified.lifecycle.status} is the host's own statement, from the view's lifecycle member; no signature covers it`]
+      : [];
   const { notes, ...refusals } =
     record.trustRegistry === undefined
       ? { notes: [] }
@@ -129,7 +141,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     checks,
     record.carried,
     record.packageHash,
-    { signerIdentifier: signerId, publicKey: record.signature.publicKey },
+    target,
     { rekorEntryCarried: !!record.rekorEntryId },
   );
   const failures = readings.filter((r) => r.tier === 'alarm');
@@ -142,7 +154,7 @@ export async function verifyOffline(io: Io, record: RecordToVerify): Promise<Ver
     lifecycle: checks.lifecycle,
     refused: offline.refused,
     notChecked: record.rekorEntryId ? [`the log's copy of entry ${record.rekorEntryId}`] : [],
-    notes: [...logTime, ...notes],
+    notes: [...logTime, ...hostStatus, ...notes],
   };
 }
 
@@ -289,6 +301,21 @@ function viewProofs(value: JsonObject): { proofs: CarriedProofsInput; rekorEntry
   return { proofs, ...(rekorEntryId !== undefined ? { rekorEntryId } : {}) };
 }
 
+// The members of a view's `lifecycle` that verify-core reads (spec §8.10.4).
+const LIFECYCLE_STATE_FIELDS = ['withdrawnAt', 'withdrawnReason', 'reinstatedAt', 'reinstatedReason'];
+
+/** A commitment view's `lifecycle` member; undefined when it is missing or null. */
+function viewLifecycle(value: JsonObject): CommitmentLifecycleState | undefined {
+  const lifecycle = value['lifecycle'];
+  if (lifecycle === undefined || lifecycle === null) return undefined;
+  if (!isObject(lifecycle)) throw usageError('--input: lifecycle must be an object');
+  for (const key of LIFECYCLE_STATE_FIELDS) {
+    const field = lifecycle[key];
+    if (field !== undefined && field !== null && typeof field !== 'string') throw usageError(`--input: lifecycle.${key} must be a string`);
+  }
+  return lifecycle as unknown as CommitmentLifecycleState;
+}
+
 // verify-core's BlobRef fields (checks.ts BLOB_REF_FIELDS, not exported).
 const BLOB_REF_FIELDS = { output: true, trace: true, 'skillMetadata.skillText': true } satisfies Record<BlobRefField, true>;
 
@@ -410,6 +437,7 @@ export async function verifyCommand(values: VerifyValues, io: Io): Promise<{ doc
       ...viewProofs(value),
       // `null` is a view that carries none.
       trustRegistry: value['trustRegistry'] ?? undefined,
+      lifecycle: viewLifecycle(value),
     };
   } else if ('node' in value || 'nodeId' in value) {
     return verifyAttestation(values, value, io);
