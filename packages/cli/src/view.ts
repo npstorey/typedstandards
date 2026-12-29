@@ -20,7 +20,7 @@
 // self-certifying signer's included.
 
 import { buildCommitmentView, type CommitmentLifecycle, type SignerIdentity } from '@typedstandards/produce-core';
-import { ATTESTATION_CONTRADICTS, ATTESTATION_CORROBORATES, CONTENT_HOST, verifyLifecycleChain } from '@typedstandards/verify-core';
+import { ATTESTATION_CONTRADICTS, ATTESTATION_CORROBORATES, CONTENT_HOST, lifecycleTargetOf, verifyLifecycleChain } from '@typedstandards/verify-core';
 import { CliError, EXIT, usageError } from './errors.ts';
 import { isObject, readJson, type JsonObject } from './input.ts';
 import type { Io } from './io.ts';
@@ -91,9 +91,8 @@ export async function viewCommand(values: ViewValues, io: Io): Promise<JsonObjec
   const signer = isObject(pkg['signer']) ? pkg['signer'] : undefined;
   let lifecycle: CommitmentLifecycle | undefined;
   if (carried.length > 0) {
-    const life = verifyLifecycleChain(carried, signed.envelopeHash, optionalString(signer?.['identifier']) ?? '', {
-      targetPublicKey: signed.signature.publicKey,
-    });
+    const target = lifecycleTargetOf({ package: signed.package, packageHash: signed.envelopeHash, signature: signed.signature });
+    const life = verifyLifecycleChain(carried, signed.envelopeHash, target.signerIdentifier, { targetPublicKey: target.publicKey });
     lifecycle = {
       status: life.status,
       ...(life.withdrawnAt ? { withdrawnAt: life.withdrawnAt } : {}),

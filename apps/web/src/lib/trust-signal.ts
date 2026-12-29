@@ -760,6 +760,19 @@ export const LIFECYCLE_STATE_SIGNALS: Record<LifecycleStatus, TrustSignalDescrip
   },
 };
 
+/** `withdrawn`, read from the view's `lifecycle` member: the host's own statement, which
+ *  no signature covers (specification §8.10.4). */
+export const LIFECYCLE_WITHDRAWN_NOT_SIGNED: TrustSignalDescriptor = {
+  tier: 'normal',
+  label: 'Withdrawn',
+  detail: 'This package is withdrawn. No signature covers this status.',
+};
+
+/** The words for a record's lifecycle state, by the source its status is read from. */
+export function resolveLifecycleState(life: { status: LifecycleStatus; source: LifecycleSource }): TrustSignalDescriptor {
+  return life.status === 'withdrawn' && life.source === 'legacy-columns' ? LIFECYCLE_WITHDRAWN_NOT_SIGNED : LIFECYCLE_STATE_SIGNALS[life.status];
+}
+
 export const LIFECYCLE_SOURCE_SIGNALS: Record<LifecycleSource, TrustSignalDescriptor> = {
   'attestation-chain': {
     tier: 'verified',
@@ -768,8 +781,9 @@ export const LIFECYCLE_SOURCE_SIGNALS: Record<LifecycleSource, TrustSignalDescri
   },
   'legacy-columns': {
     tier: 'normal',
-    label: 'Lifecycle from earlier-format records',
-    detail: 'Status was derived from pre-attestation lifecycle records.',
+    label: 'The host\'s earlier-format record, which no signature covers',
+    detail:
+      'Status comes from the host\'s earlier-format record of a withdrawal or reinstatement. No signature covers it.',
   },
   none: {
     tier: 'normal',

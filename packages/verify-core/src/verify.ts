@@ -59,6 +59,7 @@ import {
   type SystemPromptCheck,
   type BlobRefVerification,
 } from './checks.ts';
+import { LIFECYCLE_STATUS_ATTESTATION_TYPES } from './attestation.ts';
 import {
   resolveLifecycleFromLegacyColumns,
   type LifecycleResolution,
@@ -103,7 +104,8 @@ export interface EnvelopeIntegrityResult {
   reason?: ContentUnavailableReason;
 }
 
-/** Lifecycle STATE as carried by the WS1 sidecar (`CommitmentLifecycle`). The
+/** Lifecycle STATE as carried by the WS1 sidecar (`CommitmentLifecycle`): the host's
+ *  own statement, which no signature covers (specification §8.10.4). The
  *  STATE path (`resolveLifecycleFromLegacyColumns`) reads only the withdrawal and
  *  reinstatement columns, so a sidecar's `superseded` never reaches #10 without
  *  the signed chain. */
@@ -153,8 +155,10 @@ export interface VerifyInput extends CarriedRekorTime {
   /** The Rekor entry's canonical leaf bytes (its base64 `body`), carried so the
    *  inclusion proof can be folded offline (D2). */
   rekorEntryBody?: string | null;
-  /** Lifecycle STATE from the sidecar (#10 state-depth). Ignored when the caller
-   *  supplies `deps.lifecycleResolution`. */
+  /** Lifecycle STATE from the sidecar (#10 state-depth). Read when
+   *  `deps.lifecycleResolution` holds no `withdraws`, `reinstates` or `supersedes` that
+   *  names the record, one that does not verify included (specification §8.10.4), and
+   *  states no status of its own; or when no resolution is supplied. */
   lifecycle?: CommitmentLifecycleState | null;
   /** Legacy external SHA-256 for the pre-v0.1 content-hash relabel. Defaults to
    *  `packageHash` (they coincide for pre-v0.1 packages). */
@@ -181,9 +185,14 @@ export interface VerifyDeps {
    *  is a BlobRef. Defaults to `globalThis.fetch`. */
   fetch?: FetchLike;
   /** Optional server-deeper lifecycle resolution (the signed attestation chain).
-   *  When provided it is surfaced verbatim, preserving the server route's current
-   *  #10 output; when omitted, #10 is derived at STATE depth from
-   *  `input.lifecycle`. */
+   *  When provided it is surfaced verbatim, except that `input.lifecycle` gives the
+   *  status, with source `legacy-columns`, when it states a withdrawal and no
+   *  `withdraws`, `reinstates` or `supersedes` in the resolution names the record
+   *  (specification §8.10.4); what the resolution reports of the carried entries is
+   *  kept. A resolution that states a status itself is always surfaced verbatim: one
+   *  that is not `active`, that has a `withdrawnAt`, `reinstatedAt` or `supersededAt`,
+   *  or whose source is `legacy-columns`. When omitted, #10 is derived at STATE depth
+   *  from `input.lifecycle`. */
   lifecycleResolution?: LifecycleResolution;
 }
 
@@ -243,6 +252,27 @@ export interface VerifyResult {
    *  `skillMetadata.skillText` (hub ADR-0038 §6). Null when the package is absent. */
   systemPrompt: SystemPromptCheck | null;
   lifecycle: LifecycleResolution;
+}
+
+/**
+ * Check #10's reading of a signed chain and the sidecar's STATE (specification §8.10.4).
+ * STATE gives the status when it states a withdrawal and no `withdraws`, `reinstates` or
+ * `supersedes` names the record. One that names it and does not hold is present too: it
+ * rejects the record, and STATE is not read. What `resolution` reports of the entries
+ * that move no status is kept beside STATE's reading. A `resolution` that states a status
+ * itself, which a caller can build with no entry in `chain`, is returned as it is.
+ */
+function lifecycleReading(
+  resolution: LifecycleResolution | undefined,
+  state: CommitmentLifecycleState | null | undefined,
+): LifecycleResolution {
+  const columns = resolveLifecycleFromLegacyColumns(state ?? {});
+  if (!resolution) return columns;
+  const { status, source, withdrawnAt, reinstatedAt, supersededAt } = resolution;
+  const states = status !== 'active' || source === 'legacy-columns' || [withdrawnAt, reinstatedAt, supersededAt].some((t) => t !== undefined);
+  const present = [...resolution.chain, ...(resolution.failedAttestations ?? [])];
+  if (columns.source === 'none' || states || present.some((a) => LIFECYCLE_STATUS_ATTESTATION_TYPES.includes(a.type))) return resolution;
+  return { ...resolution, ...columns, chain: resolution.chain };
 }
 
 /**
@@ -456,16 +486,8 @@ export async function verifyRecord(
     systemPrompt = checkSystemPrompt(pkg);
   }
 
-  // Step 6 — lifecycle (check #10). Server-deeper resolution wins when supplied;
-  // otherwise derive STATE from the sidecar's lifecycle (the portable depth).
-  const lifecycle =
-    deps.lifecycleResolution ??
-    resolveLifecycleFromLegacyColumns({
-      withdrawnAt: input.lifecycle?.withdrawnAt ?? null,
-      withdrawnReason: input.lifecycle?.withdrawnReason ?? null,
-      reinstatedAt: input.lifecycle?.reinstatedAt ?? null,
-      reinstatedReason: input.lifecycle?.reinstatedReason ?? null,
-    });
+  // Step 6 — lifecycle (check #10): the signed chain, or the sidecar's STATE.
+  const lifecycle = lifecycleReading(deps.lifecycleResolution, input.lifecycle);
 
   return {
     hashMatch,

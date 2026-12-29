@@ -6,6 +6,30 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
+## 0.20.0 — 2026-12-29
+
+**A minor bump**: there is a new export, and check #10 gives another status for some records.
+
+- **Check #10, a package that names no signer (specification §8.10.1).** The new `lifecycleTargetOf(record, held)`
+  gives the signer a record's lifecycle attestations are matched against, as a `LifecycleTarget`:
+  `signerIdentifier`, and the record's `publicKey`. It is the package's `signer.identifier`; or, for a package that
+  names none, the one identity that a registry fetched from its declared URL records for the record's key, in the
+  entries that decide that key. A `did:key` identity is used only when the record's key derives it. When there is
+  none, or the package is not at hand, `signerIdentifier` is `null`, and `publicKey` is given only when the record's
+  signature verifies under it. A registry carried in a bundle gives no name. `verifyLifecycleChain` takes both
+  values, and its arguments are unchanged.
+- **`checkAttestationNode` accepts a target whose `signerIdentifier` is `null`** (§8.10.1): a publisher-only node
+  that the target's `publicKey` signed reads `authorized`, and any other reads `other_signer`, whatever signer the
+  node names, or none. With no `publicKey` either it reads `not_checked`. `target.publicKey` is optional.
+- **Check #10, the view's `lifecycle` member (§8.10.4).** `verifyRecord` reads `input.lifecycle` beside
+  `deps.lifecycleResolution` when the resolution holds no `withdraws`, `reinstates` or `supersedes` that names the
+  record, one that does not verify included. When the member states a withdrawal, it gives the status with source
+  `legacy-columns`, and what the resolution reports of the carried entries is kept. A resolution that states a
+  status itself is returned as it is: one that is not `active`, that has a `withdrawnAt`, `reinstatedAt` or
+  `supersededAt`, or whose source is `legacy-columns`. `verifyLifecycleChain` returns such a resolution only for a
+  chain that holds one of the three attestations; a caller can build one without. Before, a resolution was
+  returned as it was, whatever `input.lifecycle` said.
+
 ## 0.19.0 — 2026-12-29
 
 **A minor bump**: `checkSignerIdentity` requires an argument that was optional, and there are new exports and one

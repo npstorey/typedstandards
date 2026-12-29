@@ -9,6 +9,7 @@
 import {
   ATTESTATION_CONTRADICTS,
   ATTESTATION_CORROBORATES,
+  lifecycleTargetOf,
   verifyLifecycleChain,
   type CarriedLifecycleNode,
   type LifecycleResolution,
@@ -89,10 +90,14 @@ export const signerIdentifierOf = (pkg: JsonObject): string => {
 /**
  * A record's lifecycle, read from the attestations its bundle carries, as the CLI's
  * `view` and `verify` read it: a node moves the status only when its key is bound
- * to the signer it names, and the record's own signing key is what binds it.
+ * to the signer it names, and the record's own signing key is what binds it. The
+ * bundle alone is read, so that `verify` agrees with what `build` wrote:
+ * `lifecycleTargetOf` is given no registry, and for a package that names no signer the
+ * record's own key decides (spec §8.10.1).
  */
 export function lifecycleOf(carried: readonly CarriedLifecycleNode[], packageHash: string, pkg: JsonObject, signature: VerifySignatureEnvelope): LifecycleResolution {
-  return verifyLifecycleChain([...carried], packageHash, signerIdentifierOf(pkg), { targetPublicKey: signature.publicKey });
+  const target = lifecycleTargetOf({ package: pkg, packageHash, signature });
+  return verifyLifecycleChain([...carried], packageHash, target.signerIdentifier, { targetPublicKey: target.publicKey });
 }
 
 /** The index's lifecycle fields for a resolution: `status`, then `withdrawn` or `superseded`. */

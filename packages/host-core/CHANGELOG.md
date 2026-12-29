@@ -3,6 +3,18 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.1.9 — 2026-12-29
+
+**A patch**: no export changes, `build` writes what it wrote, and `verify` prints what it printed for every
+record that passes.
+
+- **`verify`, a served record whose package names no signer:** the lifecycle status on its line counts an
+  attestation that the record's own key signed, whatever signer it names. `verify` reads a record's lifecycle from
+  its bundle alone, as `build` does: it gives verify-core's `lifecycleTargetOf` no registry, so for such a package
+  the record's own key decides (specification §8.10.1). Such a record fails, as before, since the index states a
+  signer and the package has none; `build` refuses it.
+- `@typedstandards/verify-core` moves to `^0.20.0`.
+
 ## 0.1.8 — 2026-12-29
 
 **A patch**: no export changes, and `build` writes what it wrote. `verify` can now fail a served record on

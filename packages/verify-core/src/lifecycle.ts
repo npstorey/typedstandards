@@ -3,9 +3,10 @@
 //
 // Lifecycle state (active / withdrawn / superseded) is derived from a chain of
 // separately-signed `attestation/*` nodes referencing the content node by
-// `targetNodeId`, each verified independently. Backwards-compat (§8.10.4): when
-// no attestation envelopes are present, the legacy `withdrawnAt` /
-// `reinstatedAt` columns are honored instead.
+// `targetNodeId`, each verified independently. Backwards-compat (§8.10.4): when no
+// `withdraws`, `reinstates` or `supersedes` envelope that names the node is present,
+// the legacy `withdrawnAt` / `reinstatedAt` columns are honored instead (`verifyRecord`
+// applies that condition).
 //
 // This file holds only the PURE ordering / status-derivation / per-node
 // verification logic (factored from the server `verify.ts`). The DB + blob fetch
@@ -20,7 +21,8 @@ import { evaluateSignature, samePublicKey, type SignatureFailReason } from './si
 import { checkSignerIdentity } from './checks.ts';
 import { isKeyDerivedIdentifier } from './did-key.ts';
 import { dateTimeMillis } from './date-time.ts';
-import { verifyKeyTrust } from './trust-registry.ts';
+import { compareKeyDerivedIdentifier } from './self-certifying.ts';
+import { decidingEntries, verifyKeyTrust } from './trust-registry.ts';
 import {
   ATTESTATION_WITHDRAWS,
   ATTESTATION_REINSTATES,
@@ -117,7 +119,8 @@ export interface LifecycleResolution {
   /** Which representation determined the status (see `LIFECYCLE_SOURCES`). */
   source: LifecycleSource;
   /** The ordered lifecycle attestation chain (`metadata.createdAt`, earliest first,
-   *  ties by nodeId). Empty for the legacy-columns / none sources. */
+   *  ties by nodeId). Under `legacy-columns` it holds no `withdraws`, `reinstates` or
+   *  `supersedes`; under `none` it is empty. */
   chain: LifecycleAttestationView[];
   /** The `nodeId` of each signer-matched `reinstates` that does not name the latest
    *  signer-matched `withdraws` before it, or whose own `createdAt` or that withdrawal's
@@ -304,8 +307,10 @@ export function resolveLifecycleFromChain(
 
 /**
  * Check #10 (legacy fallback) — derive lifecycle status from the pre-PR3
- * `withdrawnAt` / `reinstatedAt` columns (spec §8.10.4). Used when a content node
- * has no attestation envelopes. Withdrawn iff `withdrawnAt` is set and
+ * `withdrawnAt` / `reinstatedAt` columns (spec §8.10.4). Used when no `withdraws`,
+ * `reinstates` or `supersedes` envelope that names the content node is present: in a
+ * commitment view the columns are its `lifecycle` member, for a package of any version.
+ * They are the host's own statement, which no signature covers. Withdrawn iff `withdrawnAt` is set and
  * `reinstatedAt` is not. It never derives `superseded`: the columns record no
  * supersession.
  */
@@ -358,6 +363,68 @@ export interface LifecycleKeyBinding {
   /** Where `registry` came from. Only `declared-url` can bind a key; absent is
    *  treated as `bundle`. */
   registryProvenance?: TrustRegistryProvenance;
+}
+
+/** The signer a record's lifecycle attestations are matched against: what
+ *  `verifyLifecycleChain` and `checkAttestationNode` take of the record. */
+export interface LifecycleTarget {
+  /** The record's `signer.identifier`, or the one derived for it; null when there is none. */
+  signerIdentifier: string | null;
+  /** The base64 SPKI `publicKey` of the record's signature envelope. With no
+   *  `signerIdentifier` it is present only when the record's signature verifies under it. */
+  publicKey?: string;
+}
+
+/**
+ * The signer that a record's lifecycle attestations must match (spec §8.10.1), by the
+ * first of these that gives one:
+ *   1. The package's `signer.identifier`, when it is a string that is not empty.
+ *   2. With a package that names no signer: the identity the trust registry records for
+ *      the record's signing key. It is read only from a registry fetched from its declared
+ *      URL (`held.registryProvenance` is `declared-url`), from the entries that decide the
+ *      key (`decidingEntries`: by `kid` and key, or by the key alone when the envelope has
+ *      no `kid`), and only when they record exactly one. A key-derived identifier
+ *      (`did:key:`) is used only when it equals the one derived from the record's own key.
+ *   3. None: `signerIdentifier` is null, as it is when the package is not at hand (null).
+ *      The record's own key then decides, so `publicKey` is given only when the record's
+ *      signature over `packageHash` verifies under it.
+ * Under 1 and 2 `publicKey` is the envelope's key, whether or not its signature verifies:
+ * checks #1 and #2 report that signature.
+ *
+ * Throws `MalformedRegistryError` when step 2 reads a registry that cannot be read.
+ */
+export function lifecycleTargetOf(
+  record: {
+    package: Record<string, unknown> | null | undefined;
+    packageHash: string;
+    signature?: { signature?: string; publicKey?: string; algorithm?: string; kid?: string | null } | null;
+  },
+  held: Pick<LifecycleKeyBinding, 'registry' | 'registryProvenance'> = {},
+): LifecycleTarget {
+  const { package: pkg, packageHash, signature } = record;
+  const publicKey = pickString(signature?.publicKey);
+  const named = identifierOf(pkg?.['signer']) ?? (pkg && publicKey ? identifierInRegistry(publicKey, signature?.kid, held) : undefined);
+  if (named !== undefined) return { signerIdentifier: named, ...(publicKey ? { publicKey } : {}) };
+  const signs = !!publicKey && evaluateSignature(packageHash, signature?.signature ?? '', publicKey, signature?.algorithm).valid;
+  return { signerIdentifier: null, ...(signs ? { publicKey } : {}) };
+}
+
+/** A signer object's `identifier`, when it is a string that is not empty. */
+const identifierOf = (signer: unknown): string | undefined =>
+  signer && typeof signer === 'object' ? pickString((signer as Record<string, unknown>)['identifier']) : undefined;
+
+/** The one identity a registry fetched from its declared URL records for the key. */
+function identifierInRegistry(
+  publicKey: string,
+  kid: unknown,
+  held: Pick<LifecycleKeyBinding, 'registry' | 'registryProvenance'>,
+): string | undefined {
+  if (!held.registry || held.registryProvenance !== 'declared-url') return undefined;
+  const recorded = decidingEntries(held.registry, publicKey, envelopeKid(kid)).map((e) => identifierOf(e.signerIdentity));
+  const [identifier, ...others] = new Set(recorded.filter((i) => i !== undefined));
+  if (identifier === undefined || others.length > 0) return undefined;
+  const derivation = compareKeyDerivedIdentifier({ identifier }, publicKey);
+  return derivation && !derivation.match ? undefined : identifier;
 }
 
 /**
@@ -436,12 +503,13 @@ function isKeyBound(
  *     `binding.registryProvenance` is `declared-url` and it lists the node's
  *     `(kid, publicKey)` under that identifier, read by the rules of checks #5 and
  *     #14. A registry carried in a bundle, or with no stated provenance, never binds.
- * When the target's package is not at hand its signer is not known, and the caller
- * passes `null` for `targetSignerIdentifier` (spec §8.10.1). A surviving node is then
- * signer-matched when `binding.targetPublicKey` signed it, whatever signer it names,
- * and no other is. The caller passes that key only when the record's own signature
- * over `contentNodeId` verifies under it.
- * Each view records `namesTarget` (the identifiers are equal) beside `keyBound`, so a
+ * When the target's package is not at hand, or names no signer and none is derived for
+ * it, the caller passes `null` for `targetSignerIdentifier` (spec §8.10.1). A surviving
+ * node is then signer-matched when `binding.targetPublicKey` signed it, whatever signer
+ * it names, and no other is. The caller passes that key only when the record's own
+ * signature over `contentNodeId` verifies under it. `lifecycleTargetOf` gives both.
+ * Each view records `namesTarget` (the identifiers are equal; with no signer known, the
+ * record's own key signed the node, whatever it names) beside `keyBound`, so a
  * reader can tell a third party's node from one that names the publisher under a key
  * not bound to it.
  * A surviving node that lacks a payload field §8.12.1 requires of its sub-type
@@ -491,7 +559,7 @@ export function verifyLifecycleChain(
     const byRecordKey =
       targetSignerIdentifier === null && !!binding.targetPublicKey && samePublicKey(publicKey, binding.targetPublicKey);
     const keyBound = byRecordKey || isKeyBound(entry.node, publicKey, envelopeKid(entry.signature?.kid), binding);
-    const namesTarget = byRecordKey || (!!signer && signer.identifier === targetSignerIdentifier);
+    const namesTarget = targetSignerIdentifier === null ? byRecordKey : !!signer && signer.identifier === targetSignerIdentifier;
     const missingFields = missingRequiredFields(entry.node, type);
     views.push({
       nodeId: entry.nodeId,
@@ -559,10 +627,12 @@ export const BINDING_TIERS = ['pseudonymous', 'oauth', 'orcid', 'did-web', 'nota
  *   - `node_id_mismatch` — the recomputed envelope hash is not the stored nodeId;
  *   - `signature_invalid` — the signature does not verify over it;
  *   - `unsigned` — the node carries no signature, so nothing can be bound;
- *   - `not_checked` — publisher-only with no attested record supplied, or a
- *     sub-type this check has no rule for;
+ *   - `not_checked` — publisher-only with no attested record supplied, or with one
+ *     whose signer is not known and no key to compare; or a sub-type this check has
+ *     no rule for;
  *   - `other_signer` — publisher-only: the node names a signer other than the
- *     attested record's, a third party's event;
+ *     attested record's, or, where that signer is not known, a key other than the
+ *     record's signed it: a third party's event;
  *   - `publisher_key_unbound` — publisher-only: the node names the attested
  *     record's signer, but its signing key is not bound to that signer;
  *   - `key_unbound` — any-with-binding: the signing key is not bound to the signer
@@ -586,10 +656,11 @@ export type AttestationAuthorizationStatus = (typeof ATTESTATION_AUTHORIZATION_S
 
 /** What a caller holds for `checkAttestationNode`. */
 export interface AttestationCheckContext {
-  /** The attested record: its `signer.identifier`, and the base64 SPKI
-   *  `publicKey` of its signature envelope. The publisher-only rule runs only
-   *  when this is supplied. */
-  target?: { signerIdentifier: string; publicKey: string };
+  /** The attested record, as `lifecycleTargetOf` gives it. The publisher-only rule
+   *  runs only when this is supplied. A null `signerIdentifier` is a record whose
+   *  signer is not known: the rule then holds when `publicKey` signed the node,
+   *  whatever signer the node names (spec §8.10.1). */
+  target?: LifecycleTarget;
   /** A parsed trust registry that may bind the node's key to the identifier it
    *  names. */
   registry?: TrustRegistry;
@@ -635,7 +706,9 @@ function missingRequiredFields(node: Record<string, unknown>, type: string): str
  *      - publisher-only (the four lifecycle sub-types) runs when `context.target`
  *        is supplied, and otherwise reads `not_checked`. A node naming another
  *        signer reads `other_signer`; one naming the target's signer under a key
- *        not bound to it reads `publisher_key_unbound`;
+ *        not bound to it reads `publisher_key_unbound`. When the target's signer is
+ *        not known, a node the target's key signed reads `authorized` and any other
+ *        `other_signer`;
  *      - any-with-binding (`corroborates`, `contradicts`) needs the key bound and a
  *        `signer.bindingTier` in `BINDING_TIERS`.
  * It also names each required §8.12.1 payload field the node lacks. Pure; it moves
@@ -654,13 +727,17 @@ export function checkAttestationNode(
   const missingFields = missingRequiredFields(node, type);
   const publicKey = carried.signature?.publicKey ?? '';
   const signed = verdict.nodeIdMatches && verdict.signatureValid === true;
+  const target = rule === 'publisher-only' ? context.target : undefined;
+  // With no signer known, the record's own key decides (§8.10.1).
+  const byRecordKey = target?.signerIdentifier === null && !!target.publicKey && samePublicKey(publicKey, target.publicKey);
   const keyBound =
     signed &&
-    isKeyBound(node, publicKey, envelopeKid(carried.signature?.kid), {
-      ...(rule === 'publisher-only' && context.target ? { targetPublicKey: context.target.publicKey } : {}),
-      ...(context.registry ? { registry: context.registry } : {}),
-      ...(context.registryProvenance ? { registryProvenance: context.registryProvenance } : {}),
-    });
+    (byRecordKey ||
+      isKeyBound(node, publicKey, envelopeKid(carried.signature?.kid), {
+        ...(target?.publicKey ? { targetPublicKey: target.publicKey } : {}),
+        ...(context.registry ? { registry: context.registry } : {}),
+        ...(context.registryProvenance ? { registryProvenance: context.registryProvenance } : {}),
+      }));
   const result = (status: AttestationAuthorizationStatus): AttestationCheck => ({
     nodeId: verdict.nodeId,
     type,
@@ -681,8 +758,9 @@ export function checkAttestationNode(
   const signer = node['signer'] as SignerIdentity | undefined;
   const identifier = signer && typeof signer === 'object' ? signer.identifier : undefined;
   if (rule === 'publisher-only') {
-    if (!context.target) return result('not_checked');
-    if (identifier !== context.target.signerIdentifier) return result('other_signer');
+    if (!target || (target.signerIdentifier === null && !target.publicKey)) return result('not_checked');
+    if (byRecordKey) return result('authorized');
+    if (target.signerIdentifier === null || identifier !== target.signerIdentifier) return result('other_signer');
     return result(keyBound ? 'authorized' : 'publisher_key_unbound');
   }
   if (!keyBound) return result('key_unbound');
