@@ -67,6 +67,7 @@ import {
   resolveBlobRefResults,
   blobRefsOnlyUnfetched,
   resolveCaptureMethodLabel,
+  resolveLifecycleState,
   CONTENT_CANONICALIZATION_SIGNALS,
   CONTENT_HASH_SIGNALS,
   TYPE_RESOLUTION_SIGNALS,
@@ -83,7 +84,6 @@ import {
   KEY_TRUST_REGISTRY_DOES_NOT_ESTABLISH,
   KEY_TRUST_SUPPLIED_REGISTRY,
   SIGNER_IDENTITY_SUPPLIED_REGISTRY,
-  LIFECYCLE_STATE_SIGNALS,
   LIFECYCLE_SOURCE_SIGNALS,
   LIFECYCLE_SOURCE_NO_COUNTING_EVENT,
   ATTESTATION_AUTHORIZATION_SIGNALS,
@@ -1599,7 +1599,7 @@ export function checkSignalsOf(
         : resolveBlobRefResults(result.blobRefsVerified, refs),
     );
   }
-  add('10', 'Lifecycle', LIFECYCLE_STATE_SIGNALS[result.lifecycle.status]);
+  add('10', 'Lifecycle', resolveLifecycleState(result.lifecycle));
   // One #10 line at attention when any carried event names the publisher under a
   // key not bound to the publisher (G0 D6 as corrected); a third party's adds none.
   if (unboundPublisherEvents(result).length > 0) {
