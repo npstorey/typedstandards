@@ -6,7 +6,7 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
-## Unreleased
+## 0.20.0 — 2026-12-29
 
 **A minor bump**: there is a new export, and check #10 gives another status for some records.
 

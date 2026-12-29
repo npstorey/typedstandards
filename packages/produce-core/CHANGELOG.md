@@ -3,6 +3,12 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.11.2 — 2026-12-29
+
+**A patch**: no export, signature, type or output changes.
+
+- `@typedstandards/verify-core` moves to `^0.20.0`, whose CHANGELOG states what it adds.
+
 ## 0.11.1 — 2026-12-29
 
 **A patch**: no export, signature, type or output changes.

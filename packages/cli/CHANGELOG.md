@@ -3,7 +3,7 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.7.0 — 2026-12-29
 
 **A minor bump**: `verify` and `view` give another lifecycle status for some records, and `verify` reads the
 view's `lifecycle` member. The section numbers are the specification's.
@@ -18,6 +18,7 @@ view's `lifecycle` member. The section numbers are the specification's.
 - `verify` exits 2 on a `lifecycle` that is not an object, or whose `withdrawnAt`, `withdrawnReason`,
   `reinstatedAt` or `reinstatedReason` is not a string. `null`, for the member or for one of these fields, reads as
   absent. The member was not read before.
+- `@typedstandards/verify-core` moves to `^0.20.0`.
 
 ## 0.6.1 — 2026-12-29
 
