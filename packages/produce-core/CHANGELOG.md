@@ -3,6 +3,13 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.11.1 — 2026-12-29
+
+**A patch**: no export, signature, type or output changes.
+
+- `@typedstandards/verify-core` moves to `^0.19.0`, whose CHANGELOG states what it adds.
+- `@noble/curves` moves to `^2.5.2` (typedstandards#221).
+
 ## 0.11.0 — 2026-12-28
 
 **A minor bump**: new fields on two types and in the commitment view.

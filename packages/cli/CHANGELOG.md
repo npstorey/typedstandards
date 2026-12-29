@@ -3,12 +3,15 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.6.1 — 2026-12-29
+
+**A patch**: `verify` reads some `null` members on which it exited 2. No command, option or printed field is added.
 
 - The statuses on which `verify` exits 1 are read from verify-core's `REJECTING_RESULTS`, the table of
   specification §9.1.1, and check #7's from its `RFC3161_REASON_STATUS`. They are the statuses 0.6.0 fails.
 - `verify` reads a `null` member as a missing one in a signature's `kid` and in a view's `rfc3161Timestamp`,
   `rekorEntryId`, `rekorInclusionProof` and `rekorEntryBody`. Any other value of the wrong type exits 2, as before.
+- `@typedstandards/verify-core` moves to `^0.19.0`.
 
 ## 0.6.0 — 2026-12-28
 
