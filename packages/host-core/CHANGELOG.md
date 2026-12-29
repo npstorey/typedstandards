@@ -3,7 +3,10 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
-## Unreleased
+## 0.1.8 — 2026-12-29
+
+**A patch**: no export changes, and `build` writes what it wrote. `verify` can now fail a served record on
+checks #7 and #8, so a host that passed 0.1.7 can fail this version.
 
 - **`verify` reads checks #7 and #8**: the `rfc3161Timestamp`, `rekorInclusionProof` and `rekorEntryBody` a
   served view carries are checked offline. One that does not hold for its record fails it, with a line such as
@@ -15,6 +18,7 @@ refer to the Typed Standards specification §9.2 verification sequence.
   §9.1.1. The stricter rules stay: #1 reads `verified`, #2 `true`, and #5 `active` when a registry is served.
 - `build` names each bundle or registry at its paths that is not part of the build, on a `LEFT` line. It still
   deletes nothing and exits 0; `check` fails on the same files, as before.
+- `@typedstandards/verify-core` moves to `^0.19.0`.
 
 ## 0.1.7 — 2026-12-28
 

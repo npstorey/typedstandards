@@ -6,7 +6,10 @@ references are to `npstorey/civic-ai-tools-website` (#119 is the offline-crypto
 hardening arc; #116 is the standalone-verifier arc this package was extracted
 in).
 
-## Unreleased
+## 0.19.0 — 2026-12-29
+
+**A minor bump**: `checkSignerIdentity` requires an argument that was optional, and there are new exports and one
+new result field.
 
 - **The table of specification §9.1.1 is exported** as `REJECTING_RESULTS`: for each check, which statuses
   reject the node and which are reported. `rejectingChecks(result)` lists the checks of a `verifyRecord`
@@ -28,6 +31,10 @@ in).
   held. Checks #5, #6, #10 and #14 and the result's `kid` read the same rule.
 - `RFC3161_REASON_STATUS` gives the status (`failed` or `unconfirmed`) of each reason a timestamp does not
   verify, as `REKOR_REASON_STATUS` does for check #8.
+- **New exports:** `REJECTING_RESULTS`, `rejectingChecks`, `RFC3161_REASON_STATUS`, `MalformedRegistryError`,
+  `MalformedAttestationError`, and the types `ResultAnswer`, `RejectingCheck`, `RejectingResultsRow` and
+  `TimestampCheckStatus`. None is removed.
+- `@noble/curves` moves to `^2.5.2` (typedstandards#221).
 
 ## 0.18.0 — 2026-12-28
 
