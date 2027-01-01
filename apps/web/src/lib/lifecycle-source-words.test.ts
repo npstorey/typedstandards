@@ -50,19 +50,30 @@ async function rowTen(lifecycle: Record<string, string> | undefined): Promise<Re
 /** What the row states: its tier and its words. */
 const wordsOf = ({ tier, label, detail }: { tier: string; label: string; detail?: string }) => ({ tier, label, detail });
 
-/** A withdrawal of the record, signed by the record's own key. */
-function signedWithdrawal() {
+/** A lifecycle event on the record, made on a day of September 2026 and signed by the record's own key. */
+function signedEvent(type: string, day: string, payload: Record<string, unknown>) {
   const node = {
-    type: 'attestation/withdraws/v1',
+    type: `attestation/${type}/v1`,
     targetNodeId: PACKAGE_HASH,
     signer: { bindingTier: 'platform', identifier: 'platform:example-publisher', displayName: 'Example' },
-    metadata: { createdAt: '2026-09-02T00:00:00.000Z' },
-    reason: 'a stated reason',
+    metadata: { createdAt: `2026-09-${day}T00:00:00.000Z` },
+    ...payload,
   };
   const nodeId = recomputePackageHash(node);
   const signature = sign(null, Buffer.from(nodeId, 'utf8'), privateKey).toString('base64');
   return { node, nodeId, signature: { ...BUNDLE.signature, signature } };
 }
+const signedWithdrawal = (reason: unknown = 'a stated reason', day = '02') => signedEvent('withdraws', day, { reason });
+const signedReinstatement = (priorWithdrawalNodeId: string, day = '03') =>
+  signedEvent('reinstates', day, { priorWithdrawalNodeId, reason: 'a reason to reinstate' });
+
+const SIGNED_WITHDRAWAL_WORDS = {
+  tier: 'normal',
+  label: 'Withdrawn by the publisher',
+  detail: 'The publisher has withdrawn this package — a legitimate signed action.',
+};
+const NEVER_WITHDRAWN_WORDS = { tier: 'normal', label: 'Active', detail: 'This package has not been withdrawn.' };
+const reasonOf = (row: { math: readonly { label: string; value: string }[] }) => row.math.find((line) => line.label === 'Reason')?.value;
 
 test('the #10 row says that no signature covers a status read from the lifecycle member', async () => {
   const withdrawn = { status: 'withdrawn', withdrawnAt: '2026-09-03T00:00:00.000Z', withdrawnReason: 'a stated reason' };
@@ -98,16 +109,58 @@ test('a signed withdrawal: the row\'s words are the publisher\'s, beside a lifec
   const lifecycle = { status: 'withdrawn', withdrawnAt: '2026-09-03T00:00:00.000Z', withdrawnReason: 'a stated reason' };
   for (const more of [{}, { lifecycle }]) {
     const { row } = await rowFor({ lifecycleAttestations: [signedWithdrawal()], ...more });
-    assert.deepEqual(wordsOf(row.signal), {
-      tier: 'normal',
-      label: 'Withdrawn by the publisher',
-      detail: 'The publisher has withdrawn this package — a legitimate signed action. The reason is shown with the package.',
-    });
+    assert.deepEqual(wordsOf(row.signal), SIGNED_WITHDRAWAL_WORDS);
     assert.equal(row.math.find((line) => line.label === 'Derived from')?.value, LIFECYCLE_SOURCE_SIGNALS['attestation-chain'].label);
   }
 });
 
-test('a withdrawal and its reinstatement read from the lifecycle member: the row reads active', async () => {
+test('a signed withdrawal: the row shows the reason in the signed withdrawal, not the lifecycle member\'s', async () => {
+  const lifecycle = { status: 'withdrawn', withdrawnAt: '2026-09-03T00:00:00.000Z', withdrawnReason: 'the host\'s words' };
+  for (const more of [{}, { lifecycle }]) {
+    const { row } = await rowFor({ lifecycleAttestations: [signedWithdrawal('the signed words')], ...more });
+    assert.equal(reasonOf(row), 'the signed words');
+  }
+});
+
+test('a signed withdrawal whose reason is not text: the same words, and no Reason line', async () => {
+  const { row } = await rowFor({ lifecycleAttestations: [signedWithdrawal(5)] });
+  assert.deepEqual(wordsOf(row.signal), SIGNED_WITHDRAWAL_WORDS);
+  assert.equal(reasonOf(row), undefined);
+});
+
+test('a record withdrawn and reinstated by signed events: the row says both, and shows no Reason line', async () => {
+  const withdrawal = signedWithdrawal();
+  const { row } = await rowFor({ lifecycleAttestations: [withdrawal, signedReinstatement(withdrawal.nodeId)] });
+  assert.deepEqual(wordsOf(row.signal), {
+    tier: 'normal',
+    label: 'Active',
+    detail: 'The publisher withdrew this package and later reinstated it.',
+  });
+  assert.equal(reasonOf(row), undefined);
+});
+
+test('a record reinstated and withdrawn again: the row reads withdrawn, with the latest reason', async () => {
+  const first = signedWithdrawal('the first reason');
+  const again = signedWithdrawal('the second reason', '04');
+  const { row } = await rowFor({ lifecycleAttestations: [first, signedReinstatement(first.nodeId), again] });
+  assert.deepEqual(wordsOf(row.signal), SIGNED_WITHDRAWAL_WORDS);
+  assert.equal(reasonOf(row), 'the second reason');
+});
+
+test('a withdrawal and its reinstatement read from the lifecycle member: the row says both, and that no signature covers them', async () => {
   const lifecycle = { status: 'active', withdrawnAt: '2026-09-03T00:00:00.000Z', reinstatedAt: '2026-09-04T00:00:00.000Z' };
-  assert.equal((await rowFor({ lifecycle })).row.signal.label, 'Active');
+  const { row } = await rowFor({ lifecycle });
+  assert.deepEqual(wordsOf(row.signal), {
+    tier: 'normal',
+    label: 'Active',
+    detail: 'This package was withdrawn and later reinstated. No signature covers this status.',
+  });
+});
+
+test('a record never withdrawn: the row says so, with no Reason line', async () => {
+  for (const more of [{}, { lifecycle: { status: 'active' } }, { lifecycleAttestations: [signedEvent('revises', '02', { successorNodeId: 'a'.repeat(64) })] }]) {
+    const { row } = await rowFor(more);
+    assert.deepEqual(wordsOf(row.signal), NEVER_WITHDRAWN_WORDS);
+    assert.equal(reasonOf(row), undefined);
+  }
 });

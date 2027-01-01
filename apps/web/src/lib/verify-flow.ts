@@ -821,6 +821,28 @@ function namesPackageHash(view: Commitment | null | undefined): boolean {
   return hash !== undefined && hash !== null;
 }
 
+/** The fields of a view's `lifecycle` member that verify-core reads (spec §8.10.4). */
+const LIFECYCLE_STATE_FIELDS = ['withdrawnAt', 'withdrawnReason', 'reinstatedAt', 'reinstatedReason'] as const;
+
+/** Refuse a view whose `lifecycle` member is not an object, or has a field of the four that
+ *  is not a string (spec §8.8.1, §8.10.4). The member, or a field of it, that is absent or
+ *  null is accepted. This is the rule of the command's `viewLifecycle`
+ *  (`packages/cli/src/verify.ts`); `lifecycle-member-shape.test.ts` runs the same cases
+ *  through both. */
+function checkLifecycleShape(view: Commitment): void {
+  const lifecycle: unknown = view.lifecycle;
+  if (lifecycle === undefined || lifecycle === null) return;
+  if (typeof lifecycle !== 'object' || Array.isArray(lifecycle)) {
+    throw new VerifyFlowError('This record\'s `lifecycle` member is not an object, so it was not verified.');
+  }
+  for (const name of LIFECYCLE_STATE_FIELDS) {
+    const field = (lifecycle as Record<string, unknown>)[name];
+    if (field !== undefined && field !== null && typeof field !== 'string') {
+      throw new VerifyFlowError(`This record's \`lifecycle.${name}\` is not a string, so it was not verified.`);
+    }
+  }
+}
+
 /** A resolution step, emitted as each piece is obtained (drives the live UI). */
 export interface ResolveStep {
   /** `bundle-directory` is the directory a record carries, which is never used. */
@@ -845,6 +867,7 @@ export async function resolveInput(
   opts: ResolveOptions = {},
 ): Promise<ResolvedInput> {
   const { commitment, url: commitmentUrl } = await resolveCommitment(mode, raw, signal, opts);
+  checkLifecycleShape(commitment);
   const commitmentKind: SourceKind = mode === 'bundle' ? 'inline' : 'fetched';
   onStep?.({
     key: 'commitment',
@@ -1951,6 +1974,10 @@ export function buildCheckRows(
       { label: 'State', value: life.status },
       { label: 'Derived from', value: source.label },
     ];
+    // The reason in the signed withdrawal; one that is not text leaves none to show.
+    if (life.status === 'withdrawn' && life.source === 'attestation-chain' && life.withdrawnReason) {
+      math.push({ label: 'Reason', value: life.withdrawnReason });
+    }
     if (life.status === 'superseded' && life.successorNodeId) {
       math.push({ label: 'Successor', value: truncMiddle(life.successorNodeId), mono: true, full: life.successorNodeId });
     }
