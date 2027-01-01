@@ -18,8 +18,12 @@
 //     which would fetch that entry from the log, so a view that carries only the id
 //     reads #8 as absent;
 //   - every carried attestation targets this record, is intact and validly signed;
-//   - the status the carried attestations give (verifyLifecycleChain, bound by the
-//     record's own key) equals the index's, with its withdrawn or superseded fields;
+//   - its status equals the index's, with its withdrawn or superseded fields. The carried
+//     attestations give it, with the served registry as the key document (`lifecycleOf`,
+//     specification §8.10.1). When no withdraws, reinstates or supersedes among them names
+//     the record, verify-core reads the view's `lifecycle` member instead (§8.10.4). When
+//     the member states a withdrawal, the record's line says that the status is the host's
+//     own statement;
 //   - the index's packageHash, createdAt, type and signer are the bundle's, its type
 //     as verify-core's resolvePackageType resolves it (a package with no type is
 //     content/analysis/v1, spec §8.8.1); the view's copied fields equal its
@@ -40,7 +44,7 @@ import {
   type VerifyResult,
 } from '@typedstandards/verify-core';
 import { HostError, isObject, parseJsonFile, sameJson, type FileMap, type JsonObject } from './json.ts';
-import { checkCarriedNode, checkSignature, indexLifecycleOf, lifecycleOf, signerIdentifierOf, type CarriedNode } from './records.ts';
+import { checkCarriedNode, checkLifecycleMember, checkSignature, indexLifecycleOf, lifecycleOf, signerIdentifierOf, type CarriedNode } from './records.ts';
 import { INDEX_PATH, REGISTRY_PATH, parseIndex, type HostIndex, type IndexRecord } from './served.ts';
 
 export interface VerifyTotals {
@@ -120,12 +124,23 @@ function carriedFailures(carried: CarriedNode[], packageHash: string): string[] 
   return out;
 }
 
+/** Whether the view's `lifecycle` member gave the status (specification §8.10.4). */
+const fromMember = (life: LifecycleResolution): boolean => life.source === 'legacy-columns';
+
+/** What a record's line says when the `lifecycle` member gave its status. */
+const HOST_STATEMENT = 'the status is the host\'s own statement, from the view\'s lifecycle member, which no signature covers';
+
+/** What `ok` means, by whether the `lifecycle` member gave any record's status. */
+const okLine = (memberRead: boolean): string =>
+  `ok: the envelope hash and signature verify, no check reads alarm, the carried attestations${memberRead ? ', or the view\'s lifecycle member where a record\'s line says so,' : ''} give the status the index states, and the view matches its package and the served registry`;
+
 function lifecycleFailures(life: LifecycleResolution, rec: IndexRecord): string[] {
+  const gives = fromMember(life) ? 'the view\'s lifecycle member gives' : 'the carried attestations give';
   const read = indexLifecycleOf(life);
   const stated = { status: rec.status, withdrawn: rec.withdrawn, superseded: rec.superseded };
   if (sameJson(read, stated)) return [];
-  if (read.status !== rec.status) return [`#10 the carried attestations give ${read.status}, the index says ${rec.status}`];
-  return [`#10 the index's ${rec.status} fields differ from what the carried attestations give`];
+  if (read.status !== rec.status) return [`#10 ${gives} ${read.status}, the index says ${rec.status}`];
+  return [`#10 the index's ${rec.status} fields differ from what ${gives}`];
 }
 
 const VIEW_COPIES = ['producerProfile', 'type', 'signer', 'contentHash', 'contentCanonicalization'] as const;
@@ -156,6 +171,8 @@ function servedKeyOf(bundle: string, host: string): string | undefined {
 interface RecordResult {
   ok: boolean;
   status: string;
+  /** The view's `lifecycle` member gave the status. */
+  memberRead: boolean;
   failures: string[];
 }
 
@@ -167,7 +184,7 @@ async function verifyOne(
   fetch: FetchLike,
   verify: typeof coreVerifyRecord,
 ): Promise<RecordResult> {
-  const fail = (failures: string[]): RecordResult => ({ ok: false, status: rec.status, failures });
+  const fail = (failures: string[]): RecordResult => ({ ok: false, status: rec.status, memberRead: false, failures });
   const key = servedKeyOf(rec.bundle, index.host);
   if (key === undefined) return fail([`${rec.bundle} is served elsewhere, so it cannot be verified offline here`]);
   const bytes = served.get(key);
@@ -182,20 +199,22 @@ async function verifyOne(
   let carried: CarriedNode[];
   let signature;
   let proofs: CarriedProofs;
+  let lifecycle: VerifyInput['lifecycle'];
   try {
     signature = checkSignature(b['signature'], `${key}: signature`);
     const list = b['lifecycleAttestations'] ?? [];
     if (!Array.isArray(list)) throw new HostError(`${key}: lifecycleAttestations must be an array`);
     carried = list.map((c, i) => checkCarriedNode(c, `${key}: lifecycleAttestations[${i}]`));
     proofs = carriedProofs(b);
+    lifecycle = checkLifecycleMember(b['lifecycle']);
   } catch (err) {
     return fail([(err as Error).message]);
   }
   const pkg = b['package'];
   const packageHash = b['packageHash'];
-  const life = lifecycleOf(carried, packageHash, pkg, signature);
+  const life = lifecycleOf(carried, packageHash, pkg, signature, registry);
   const result = await verify(
-    { package: JSON.parse(JSON.stringify(pkg)) as JsonObject, packageHash, signature, ...proofs },
+    { package: JSON.parse(JSON.stringify(pkg)) as JsonObject, packageHash, signature, lifecycle, ...proofs },
     { registry, ...(registry ? { registryProvenance: 'declared-url' as const } : {}), fetch, lifecycleResolution: life },
   );
   const failures = [
@@ -204,7 +223,7 @@ async function verifyOne(
     ...lifecycleFailures(result.lifecycle, rec),
     ...viewFailures(b, pkg, rec, index, registry),
   ];
-  return { ok: failures.length === 0, status: result.lifecycle.status, failures };
+  return { ok: failures.length === 0, status: result.lifecycle.status, memberRead: fromMember(result.lifecycle), failures };
 }
 
 function registryOf(served: FileMap, index: HostIndex): { registry?: TrustRegistry; failure?: string; line: string } {
@@ -241,8 +260,9 @@ export async function verifyServed(served: FileMap, options: VerifyOptions = {})
   const n = index.records.length;
   const lines = [
     `typedstandards-host verify: ${INDEX_PATH} lists ${n} record${n === 1 ? '' : 's'}, each verified offline by @typedstandards/verify-core with the network blocked`,
-    'ok: the envelope hash and signature verify, no check reads alarm, the carried attestations give the status the index states, and the view matches its package and the served registry',
   ];
+  const recordLines: string[] = [];
+  let memberRead = false;
   const totals: VerifyTotals = { records: n, ok: 0, failed: 0, active: 0, withdrawn: 0, superseded: 0 };
   const counts = { global: 0, injected: 0 };
   const failed = new Set<string>();
@@ -267,13 +287,17 @@ export async function verifyServed(served: FileMap, options: VerifyOptions = {})
         failed.add('records');
       }
       if (r.status === 'active' || r.status === 'withdrawn' || r.status === 'superseded') totals[r.status] += 1;
-      lines.push(`  ${r.ok ? 'ok  ' : 'FAIL'}  ${r.status.padEnd(10)} ${rec.name}${r.failures.length ? `: ${r.failures.join('; ')}` : ''}`);
+      memberRead ||= r.memberRead;
+      const says = r.memberRead ? [...r.failures, HOST_STATEMENT] : r.failures;
+      recordLines.push(`  ${r.ok ? 'ok  ' : 'FAIL'}  ${r.status.padEnd(10)} ${rec.name}${says.length ? `: ${says.join('; ')}` : ''}`);
     }
   } finally {
     globalThis.fetch = realFetch;
   }
 
   lines.push(
+    okLine(memberRead),
+    ...recordLines,
     `records: ${n} listed, ${totals.ok} ok, ${totals.failed} failed; active ${totals.active}, withdrawn ${totals.withdrawn}, superseded ${totals.superseded}`,
   );
   lines.push(reg.line);
