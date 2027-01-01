@@ -30,7 +30,7 @@ export function CheckRow({ row, revealed }: { row: CheckRowData; revealed: boole
             <div key={i} className="contents">
               <dt className="text-xs text-muted">{m.label}</dt>
               <dd
-                className={`text-xs ${m.mono ? "font-mono break-all" : ""}`}
+                className={`text-xs ${m.mono ? "font-mono break-all" : "wrap-anywhere"}`}
                 title={m.full ?? undefined}
               >
                 {m.value}

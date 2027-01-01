@@ -744,11 +744,11 @@ export const LIFECYCLE_STATE_SIGNALS: Record<LifecycleStatus, TrustSignalDescrip
   },
   // NOT alarm — a withdrawal is a legitimate signed action. Prominence (a banner)
   // is the detail page's job, not the tier's.
+  // The signed reason is a line of the #10 row.
   withdrawn: {
     tier: 'normal',
     label: 'Withdrawn by the publisher',
-    detail:
-      'The publisher has withdrawn this package — a legitimate signed action. The reason is shown with the package.',
+    detail: 'The publisher has withdrawn this package — a legitimate signed action.',
   },
   // The same tier as `withdrawn` (typedstandards#113 G0 D3): a supersession is a
   // legitimate signed action, and the successor is named in the #10 detail.
@@ -768,9 +768,30 @@ export const LIFECYCLE_WITHDRAWN_NOT_SIGNED: TrustSignalDescriptor = {
   detail: 'This package is withdrawn. No signature covers this status.',
 };
 
-/** The words for a record's lifecycle state, by the source its status is read from. */
-export function resolveLifecycleState(life: { status: LifecycleStatus; source: LifecycleSource }): TrustSignalDescriptor {
-  return life.status === 'withdrawn' && life.source === 'legacy-columns' ? LIFECYCLE_WITHDRAWN_NOT_SIGNED : LIFECYCLE_STATE_SIGNALS[life.status];
+/** `active`, after a signed withdrawal and the signed reinstatement that lifts it
+ *  (specification §8.10.1). */
+export const LIFECYCLE_REINSTATED: TrustSignalDescriptor = {
+  tier: 'normal',
+  label: 'Active',
+  detail: 'The publisher withdrew this package and later reinstated it.',
+};
+
+/** `active`, when the view's `lifecycle` member states a withdrawal and a reinstatement:
+ *  the host's own statement, which no signature covers (specification §8.10.4). */
+export const LIFECYCLE_REINSTATED_NOT_SIGNED: TrustSignalDescriptor = {
+  tier: 'normal',
+  label: 'Active',
+  detail: 'This package was withdrawn and later reinstated. No signature covers this status.',
+};
+
+/** The words for a record's lifecycle state, by the source its status is read from, and
+ *  for an active one by whether it was reinstated. */
+export function resolveLifecycleState(life: { status: LifecycleStatus; source: LifecycleSource; reinstatedAt?: string }): TrustSignalDescriptor {
+  const notSigned = life.source === 'legacy-columns';
+  if (life.status === 'withdrawn' && notSigned) return LIFECYCLE_WITHDRAWN_NOT_SIGNED;
+  // verify-core gives `reinstatedAt` only beside the withdrawal the reinstatement lifts.
+  if (life.status === 'active' && life.reinstatedAt !== undefined) return notSigned ? LIFECYCLE_REINSTATED_NOT_SIGNED : LIFECYCLE_REINSTATED;
+  return LIFECYCLE_STATE_SIGNALS[life.status];
 }
 
 export const LIFECYCLE_SOURCE_SIGNALS: Record<LifecycleSource, TrustSignalDescriptor> = {
