@@ -1,7 +1,7 @@
 // Which results reject a node (specification §9.1.1): the exported table against the
 // specification's own, row by row, and `rejectingChecks` over one result at a time.
 //
-// No fixture: SPEC_ROWS is the table of specification v0.1.21 §9.1.1, copied cell by
+// No fixture: SPEC_ROWS is the table of specification v0.1.22 §9.1.1, copied cell by
 // cell, and every result below is built here.
 
 import { test } from 'node:test';
