@@ -12,7 +12,9 @@ import {
   lifecycleTargetOf,
   verifyLifecycleChain,
   type CarriedLifecycleNode,
+  type CommitmentLifecycleState,
   type LifecycleResolution,
+  type TrustRegistry,
   type VerifySignatureEnvelope,
 } from '@typedstandards/verify-core';
 import { HostError, isObject, type JsonObject } from './json.ts';
@@ -88,16 +90,47 @@ export const signerIdentifierOf = (pkg: JsonObject): string => {
 };
 
 /**
- * A record's lifecycle, read from the attestations its bundle carries, as the CLI's
- * `view` and `verify` read it: a node moves the status only when its key is bound
- * to the signer it names, and the record's own signing key is what binds it. The
- * bundle alone is read, so that `verify` agrees with what `build` wrote:
- * `lifecycleTargetOf` is given no registry, and for a package that names no signer the
- * record's own key decides (spec §8.10.1).
+ * A record's lifecycle, read from the attestations its bundle carries and from `registry`,
+ * the key document the host serves (spec §8.10.1). A node moves the status only when its
+ * key is bound to the signer it names: by derivation for a `did:key`, by the record's own
+ * signing key, or by an entry of `registry`. For a package that names no signer, `registry`
+ * gives the signer's identifier, and the record's own key decides when it gives none.
+ *
+ * `build` and `verify` both call this, `build` with the registry it is about to serve and
+ * `verify` with the one served, so that the two give one status. Both hold it as fetched
+ * from its declared URL: `build` names that URL in each view, and `verify` fails a record
+ * whose view does not name the index's. The view's `lifecycle` member is not read here:
+ * `build` writes none, and verify-core reads it for `verify` (spec §8.10.4).
  */
-export function lifecycleOf(carried: readonly CarriedLifecycleNode[], packageHash: string, pkg: JsonObject, signature: VerifySignatureEnvelope): LifecycleResolution {
-  const target = lifecycleTargetOf({ package: pkg, packageHash, signature });
-  return verifyLifecycleChain([...carried], packageHash, target.signerIdentifier, { targetPublicKey: target.publicKey });
+export function lifecycleOf(
+  carried: readonly CarriedLifecycleNode[],
+  packageHash: string,
+  pkg: JsonObject,
+  signature: VerifySignatureEnvelope,
+  registry: TrustRegistry | undefined,
+): LifecycleResolution {
+  const held = registry ? { registry, registryProvenance: 'declared-url' as const } : {};
+  const target = lifecycleTargetOf({ package: pkg, packageHash, signature }, held);
+  return verifyLifecycleChain([...carried], packageHash, target.signerIdentifier, { targetPublicKey: target.publicKey, ...held });
+}
+
+/** The fields of a view's `lifecycle` member that verify-core reads (spec §8.10.4). */
+const LIFECYCLE_STATE_FIELDS = ['withdrawnAt', 'withdrawnReason', 'reinstatedAt', 'reinstatedReason'] as const;
+
+/**
+ * A view's `lifecycle` member (spec §8.8.1): an object whose four fields above are
+ * strings. The member, or a field of it, may be absent or null. The CLI's `viewLifecycle`
+ * (packages/cli/src/verify.ts) and the site's `checkLifecycleShape`
+ * (apps/web/src/lib/verify-flow.ts) hold the same rule.
+ */
+export function checkLifecycleMember(value: unknown): CommitmentLifecycleState | null {
+  if (value === undefined || value === null) return null;
+  if (!isObject(value)) throw new HostError('lifecycle must be an object or null');
+  for (const key of LIFECYCLE_STATE_FIELDS) {
+    const field = value[key];
+    if (field !== undefined && field !== null && typeof field !== 'string') throw new HostError(`lifecycle.${key} must be a string or null`);
+  }
+  return value as unknown as CommitmentLifecycleState;
 }
 
 /** The index's lifecycle fields for a resolution: `status`, then `withdrawn` or `superseded`. */

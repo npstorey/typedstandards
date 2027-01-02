@@ -1,8 +1,8 @@
 // `verify` on a served record whose package names no signer (specification §8.10.1).
 // `build` refuses such a record, and the index states a signer for every record, so the
 // record fails: the index's signer is not the package's. Its line prints the lifecycle
-// status, read from the bundle alone: the record's own key decides, with a registry
-// served or without one.
+// status the site gives: with a registry served, the one that key document gives, and
+// without one, the record's own key decides.
 //
 // The records are verify-core's shared cases (packages/verify-core/src/no-signer-cases.test.ts),
 // loaded at run time by path; no fixture file.
@@ -64,8 +64,9 @@ test('verify, a package that names no signer: the record fails, and its line pri
   assert.deepEqual(read, Object.fromEntries(NO_SIGNER_CASES.map((c) => [c.id, c.status])));
 });
 
-// `verify` reads a record's lifecycle from its bundle alone, as `build` does.
-test('verify, a package that names no signer and a served registry: the status is the one with no key document', async () => {
+// The served registry is the key document a verifier fetches from the declared URL, so it
+// gives the signer's identifier, and it can bind another key to that signer (case 5).
+test('verify, a package that names no signer and a served registry: the status is the one that document gives', async () => {
   const read: Record<string, string> = {};
   for (const c of NO_SIGNER_CASES) {
     const report = await verifyServed(servedOf(c, c.status, c.document));
@@ -73,8 +74,8 @@ test('verify, a package that names no signer and a served registry: the status i
     const line = report.lines.find((l) => l.includes(SIGNER_FAILURE)) ?? '';
     read[c.id] = /^ *FAIL +(\w+) /.exec(line)?.[1] ?? line;
   }
-  assert.deepEqual(read, Object.fromEntries(NO_SIGNER_CASES.map((c) => [c.id, c.status])));
-  assert.ok(NO_SIGNER_CASES.some((c) => c.status !== c.declaredStatus), 'a case that the served registry would read otherwise');
+  assert.deepEqual(read, Object.fromEntries(NO_SIGNER_CASES.map((c) => [c.id, c.declaredStatus])));
+  assert.ok(NO_SIGNER_CASES.some((c) => c.status !== c.declaredStatus), 'a case that reads otherwise with no registry served');
 });
 
 test('verify (bin), a package that names no signer: exit 1 whichever status the index states', () => {

@@ -8,13 +8,14 @@
 //   { ...view, trustRegistry, package }  or  { ...view, package }.
 // It carries no `lifecycle` summary (G0 D2): adding one later is a
 // host-core minor and a rebuild of the bundles, with no re-signing. The index, the
-// display seam and the verifier already read status from the carried attestations.
+// display seam and the verifier already read status from the carried attestations, with
+// the served registry as the key document.
 //
 // Derived from the worked example's host stages (package/build.mjs at b40c30f:
 // registryFor, bundleFor, recordsJsonFor), with the example-specific parts left out.
 
 import { buildCommitmentView, type SignerIdentity } from '@typedstandards/produce-core';
-import { resolvePackageType, validateRegistry } from '@typedstandards/verify-core';
+import { resolvePackageType, validateRegistry, type TrustRegistry } from '@typedstandards/verify-core';
 import { HostError, isObject, parseJsonFile, serialize, utf8, type FileMap, type JsonObject } from './json.ts';
 import { parseManifest, type HostManifest } from './manifest.ts';
 import { normalizePath } from './paths.ts';
@@ -148,11 +149,12 @@ function bundleFor(r: Loaded, manifest: HostManifest, registry: RegistryDocument
 /**
  * A record's index entry. `type` is the type verify-core resolves for the package
  * (`resolvePackageType`): a package signed with no `type`, on the legacy chain, is
- * listed as `content/analysis/v1`, as spec §8.8.1 reads its absence.
+ * listed as `content/analysis/v1`, as spec §8.8.1 reads its absence. Its status is
+ * read with `registry`, the key document this build serves, as `verify` reads it.
  */
-function indexRecordFor(r: Loaded): IndexRecord {
+function indexRecordFor(r: Loaded, registry: TrustRegistry | undefined): IndexRecord {
   const pkg = r.signed.package;
-  const life = lifecycleOf(r.carried, r.signed.envelopeHash, pkg, r.signed.signature);
+  const life = lifecycleOf(r.carried, r.signed.envelopeHash, pkg, r.signed.signature, registry);
   return {
     name: r.name,
     bundle: bundlePathOf(r.name),
@@ -176,6 +178,7 @@ export function buildHost(manifest: unknown, files: FileMap): HostBuild {
   const records = load(m, normalized);
   const registry = registryFor(m, records);
   const trustRegistryUrl = registry ? `${m.origin}/${REGISTRY_PATH}` : undefined;
+  const held = registry ? validateRegistry(registry) : undefined;
   const out = new Map<string, Uint8Array>();
   for (const r of records) out.set(bundlePathOf(r.name), utf8(serialize(bundleFor(r, m, registry, trustRegistryUrl))));
   if (registry) out.set(REGISTRY_PATH, utf8(serialize(registry)));
@@ -184,7 +187,7 @@ export function buildHost(manifest: unknown, files: FileMap): HostBuild {
     ...(m.index.$comment !== undefined ? { $comment: m.index.$comment } : {}),
     host: `${m.origin}/`,
     ...(trustRegistryUrl !== undefined ? { trustRegistryUrl } : {}),
-    records: records.map(indexRecordFor),
+    records: records.map((r) => indexRecordFor(r, held)),
   };
   out.set(INDEX_PATH, utf8(serialize(index)));
   return { files: out, index, registry };

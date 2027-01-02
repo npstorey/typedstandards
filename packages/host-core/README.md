@@ -100,11 +100,12 @@ carry each record's status.
 Records follow the manifest's order. `bundle` is a path relative to `host`, or an
 absolute URL. `status`, `withdrawn {at, reason}` and `superseded {at,
 successorNodeId}` are verify-core's `verifyLifecycleChain` reading of the
-attestations each bundle carries, matched against the package's signer and bound by the
-record's own signing key, as the CLI reads them. `build` and `verify` read them from the
-bundle alone: a served registry is not used for this, so for a package that names no
-signer the record's own key decides (specification §8.10.1). They are never read from
-input. `$comment` and `trustRegistryUrl` are
+attestations each bundle carries, matched against the package's signer. The served
+registry is the key document (specification §8.10.1): an attestation's key is bound to
+the signer it names by a `did:key` derivation, by the record's own signing key, or by an
+`active` entry of the registry. `build` reads them with the registry it is about to
+serve, so `verify` reads the same status from what `build` wrote. `build` never reads
+them from input. `$comment` and `trustRegistryUrl` are
 present when the manifest gives a comment and serves a registry.
 
 `type` is the type verify-core's `resolvePackageType` resolves for the package. A
@@ -152,10 +153,26 @@ served registry is read as the file a verifier fetches from the declared
   carries are checked offline (#7, #8): one that does not hold for the record fails it,
   and one that is absent, incomplete or not confirmed does not;
 - every carried attestation targets the record, is intact and validly signed;
-- the status the carried attestations give equals the index's;
+- its status equals the index's, with the `withdrawn` or `superseded` fields. The carried
+  attestations and the served registry give it, as above. When the bundle holds no
+  `withdraws`, `reinstates` or `supersedes` attestation that names the record, `verify`
+  reads the view's `lifecycle` member instead (specification §8.10.4);
 - the index's `packageHash`, `createdAt`, `type` and `signer` are the bundle's, the
   view's copied fields equal its package's, and the view names the index's
   `trustRegistryUrl` and carries the served registry.
+
+`build` writes no `lifecycle` member; a bundle written another way can carry one. It
+gives `withdrawn` when `withdrawnAt` is present and `reinstatedAt` is not, and its own
+`status` is not read. A record whose status it gives says so on its line, and the `ok:`
+line names the member:
+
+```
+  ok    withdrawn  core: the status is the host's own statement, from the view's lifecycle member, which no signature covers
+```
+
+A member that is not an object, or whose `withdrawnAt`, `withdrawnReason`, `reinstatedAt`
+or `reinstatedReason` is neither a string nor null, fails the record. An absent or null
+member is no member.
 
 The run fails when any record fails, the registry does not validate, or either
 fetch count is not 0. A record whose checks need the network (a BlobRef output)

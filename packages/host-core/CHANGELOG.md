@@ -3,6 +3,23 @@
 Factual record of what changed per published version. Check numbers (#1–#17)
 refer to the Typed Standards specification §9.2 verification sequence.
 
+## 0.1.10 — 2027-01-02
+
+**A patch**: no export changes, and `build` writes what it wrote. `verify` reads two more inputs for a record's
+lifecycle status, so it can read a served record differently, and can fail one that passed 0.1.9.
+
+- **The served key document** (specification §8.10.1). `verify` uses the registry the host serves to match an
+  attestation's key to its signer, and to find the signer of a package that names none. `build` reads the registry
+  it writes in the same way.
+- **The view's `lifecycle` member** (§8.10.4). `verify` reads the status from it when no `withdraws`, `reinstates`
+  or `supersedes` attestation in the bundle names the record. When the member states a withdrawal, reinstated or
+  not, the record's line says that the status is the host's own statement, which no signature covers, and the `ok:`
+  line names the member. A member that is not an object, or whose `withdrawnAt`, `withdrawnReason`, `reinstatedAt`
+  or `reinstatedReason` is neither a string nor null, fails the record.
+- **What an existing host sees.** Where `build` wrote every served file, nothing changes: `build` writes the same
+  bytes, `check` passes, and `verify` prints the same lines. Where a registry or a bundle was written another way,
+  a record fails if `records.json` does not state the status that `verify` now reads.
+
 ## 0.1.9 — 2026-12-29
 
 **A patch**: no export changes, `build` writes what it wrote, and `verify` prints what it printed for every
